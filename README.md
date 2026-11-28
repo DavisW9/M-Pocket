@@ -11,6 +11,11 @@ Copy `m-pocket_0.2.2~symbeta1_arm64.deb` to the device. In its Linux terminal, f
 ```sh
 sudo apt install './m-pocket_0.2.2~symbeta1_arm64.deb'
 ```
+or
+```sh
+wget -qO /tmp/m-pocket.deb https://github.com/DavisW9/M-Pocket/releases/download/v0.3.0-beta1/m-pocket_0.3.0.beta1_arm64.deb && sudo apt install -y /tmp/m-pocket.deb
+```
+
 
 Then open **m pocket** from the Cardputer launcher. A launcher restart may be needed to discover a newly installed app. Wi-Fi must already be connected through the system settings.
 
