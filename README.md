@@ -1,15 +1,15 @@
 # m pocket — Cardputer Zero device beta
 
-Version 0.2.2~symbeta1 (Mastodon-inspired timeline). Native Linux ARM64 application for the **Cardputer Zero** with a 320×170 framebuffer. This is not firmware for the original ESP32 Cardputer or Cardputer ADV, and it is not a macOS package.
+Native Linux ARM64 application for the **Cardputer Zero** with a 320×170 framebuffer. This is not firmware for the original ESP32 Cardputer or Cardputer ADV, and it is not a macOS package.
 
-Version 0.2.2~symbeta1 includes the corrected Cardputer Zero symbol-key mapping. The ARM64 executable is cross-compiled against the official Cardputer BSP v0.0.4.
+The source and feature notes on this branch still describe `0.2.2~symbeta1`; for the shipped `0.3.0~beta1` build, see the [beta release notes and matching source archive](https://github.com/DavisW9/M-Pocket/releases/tag/v0.3.0-beta1). Version `0.2.2~symbeta1` includes the corrected Cardputer Zero symbol-key mapping. The ARM64 executable is cross-compiled against the official Cardputer BSP v0.0.4.
 
 ## Install on Cardputer Zero
 
-Copy `m-pocket_0.2.2~symbeta1_arm64.deb` to the device. In its Linux terminal, from the folder containing the file:
+Download [`m-pocket_0.3.0.beta1_arm64.deb`](https://github.com/DavisW9/M-Pocket/releases/download/v0.3.0-beta1/m-pocket_0.3.0.beta1_arm64.deb) and copy it to the device. In its Linux terminal, from the folder containing the file:
 
 ```sh
-sudo apt install './m-pocket_0.2.2~symbeta1_arm64.deb'
+sudo apt install './m-pocket_0.3.0.beta1_arm64.deb'
 ```
 or
 ```sh
