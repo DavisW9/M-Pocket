@@ -1,4 +1,6 @@
 import importlib.util
+import base64
+import io
 import json
 import os
 from pathlib import Path
@@ -82,6 +84,20 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual([result['posts'][0][key] for key in ('replies','boosts','favourites')],[2,3,4])
         self.assertIn('max_id=101',self.http.calls[0][0]);self.assertEqual(self.http.calls[0][1]['token'],'private')
         with self.assertRaises(s.Problem):self.client.handle({'op':'feed','max_id':'101&evil=1'})
+    def test_image_viewer_uses_fresh_post_metadata_without_sending_token_to_media(self):
+        from PIL import Image
+        data=io.BytesIO();Image.new('RGB',(2,1),(255,0,0)).save(data,format='PNG')
+        self.client.token='secret';seen=[]
+        self.http.image=lambda url:(seen.append(url) or data.getvalue())
+        self.http.responses=[(200,{'media_attachments':[{'type':'image','preview_url':'https://cdn.example/image.png'}]})]
+        result=self.client.handle({'op':'image','target':'123','index':0})
+        self.assertEqual((result['width'],result['height'],result['count']),(2,1,1))
+        self.assertEqual(base64.b64decode(result['pixels']),b'\x00\xf8'*2)
+        self.assertEqual(seen,['https://cdn.example/image.png'])
+        self.assertEqual(self.http.calls[0][1]['token'],'secret')
+        with self.assertRaises(s.Problem):self.client.handle({'op':'image','target':'../x','index':0})
+        post=s.posts_from([{'id':'123','account':{},'media_attachments':[{'type':'image'}]}])[0]
+        self.assertEqual(post['images'],1);self.assertIn('M View image',post['body'])
     def test_compose_constraints_and_direct_post(self):
         with self.assertRaises(s.Problem):self.client.handle({'op':'publish','text':'test'})
         self.client.token='private'
@@ -130,3 +146,98 @@ class ServiceTests(unittest.TestCase):
     def test_no_redirects(self):
         self.assertIsNone(s.NoRedirect().redirect_request(None,None,302,'',{},'https://elsewhere.test'))
 if __name__=='__main__':unittest.main()
+
+class V03Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.http=FakeHttp();self.client=s.Client(self.temp.name,self.http);self.client.token='test'
+    def tearDown(self):self.temp.cleanup()
+    def test_thread_combines_context(self):
+        self.http.responses=[(200,{'id':'2','content':'middle'}),(200,{'ancestors':[{'id':'1'}],'descendants':[{'id':'3'}]})]
+        result=self.client.handle({'op':'thread','target':'2'})
+        self.assertEqual([p['id'] for p in result['posts']],['1','2','3'])
+    def test_account_search_and_follow(self):
+        self.http.responses=[(200,{'accounts':[{'id':'4','acct':'tester','display_name':'Tester','note':'<p>Hi</p>'}]}),(200,{'following':True})]
+        self.assertEqual(self.client.handle({'op':'account_search','query':'tester'})['accounts'][0]['note'],'Hi')
+        self.assertTrue(self.client.handle({'op':'follow','target':'4'})['following'])
+    def test_edit_requires_ownership_and_preserves_media(self):
+        self.http.responses=[(200,{'id':'1'}),(200,{'account':{'id':'2'}})]
+        with self.assertRaises(s.Problem):self.client.handle({'op':'delete','target':'42'})
+        self.assertFalse(any(c[1].get('method')=='DELETE' for c in self.http.calls))
+        self.http.responses=[(200,{'id':'1'}),(200,{'account':{'id':'1'},'poll':{'id':'1'}})]
+        with self.assertRaises(s.Problem):self.client.handle({'op':'edit','target':'42','text':'Updated','warning':''})
+    def test_edit_preserves_attachments_and_warning(self):
+        post={'account':{'id':'1'},'media_attachments':[{'id':'10'},{'id':'11'}], 'language':'en','sensitive':False}
+        self.http.responses=[(200,{'id':'1'}),(200,post),(200,{'id':'42'})]
+        self.assertTrue(self.client.handle({'op':'edit','target':'42','text':'Fixed text','warning':'Spoiler'})['edited'])
+        request=self.http.calls[-1][1]
+        self.assertEqual(request['method'],'PUT')
+        self.assertEqual(request['form']['media_ids[]'],['10','11'])
+        self.assertEqual(request['form']['spoiler_text'],'Spoiler')
+        self.assertEqual(request['form']['language'],'en')
+    def test_profile_response_uses_distinct_account_id(self):
+        self.http.responses=[(200,{'id':'12','acct':'alice','note':'<p>Hello</p>'}),(200,[{'following':False,'requested':True}])]
+        profile=self.client.handle({'op':'profile','target':'12'})
+        self.assertEqual(profile['account_id'],'12')
+        self.assertTrue(profile['requested'])
+        self.assertNotIn('id',profile)
+    def test_test_and_release_storage_are_separate(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ,{'M_POCKET_TEST':'1'}):
+            isolated=s.Client(self.temp.name,self.http)
+            isolated.remember('test-token')
+        self.assertEqual(isolated.directory.name,'m-pocket-test')
+        self.assertEqual(s.Client(self.temp.name,self.http).token,'')
+    def test_notification_and_favorites(self):
+        self.http.responses=[(200,[{'type':'mention','account':{'acct':'alice'},'status':{'id':'4','content':'<p>Hello</p>'}}]),(200,[{'id':'4'}])]
+        self.assertEqual(self.client.handle({'op':'notifications'})['notifications'][0]['body'],'Hello')
+        self.assertEqual(self.client.handle({'op':'favourites'})['posts'][0]['id'],'4')
+    def test_theme_color_and_isolation(self):
+        self.client.handle({'op':'save_prefs','color':2,'dark':True,'reduce_animations':True})
+        self.assertTrue(self.client.prefs['reduce_animations'])
+        self.assertEqual(s.Client(self.temp.name,self.http).prefs['color'],2)
+        with self.assertRaises(s.Problem):self.client.handle({'op':'save_prefs','color':9})
+
+class OfflineCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.http=FakeHttp();self.client=s.Client(self.tmp.name,self.http);self.client.token='token-one'
+    def tearDown(self):self.tmp.cleanup()
+    def test_offline_cache_preserves_visibility_and_is_account_scoped(self):
+        self.http.responses=[(200,[{'id':'123','visibility':'private','account':{'acct':'alice'},'content':'private'}])]
+        self.client.handle({'op':'feed','home':True})
+        self.http.responses=[s.Problem('Connection failed. Check Wi-Fi and try again.')]
+        result=self.client.handle({'op':'feed','home':True})
+        self.assertTrue(result['offline']);self.assertEqual(result['posts'][0]['visibility'],'private');self.assertTrue(result['refreshed'])
+        self.client.token='token-two';self.http.responses=[s.Problem('Connection failed. Check Wi-Fi and try again.')]
+        with self.assertRaises(s.Problem):self.client.handle({'op':'feed','home':True})
+    def test_stale_and_logout_clear_cache(self):
+        self.http.responses=[(200,[{'id':'1','account':{},'content':'x'}])];self.client.handle({'op':'feed','home':True})
+        cache=self.client.load('timeline-cache.json',{});cache['refreshed']=time.time()-s.CACHE_MAX_AGE-1;self.client.save('timeline-cache.json',cache)
+        self.http.responses=[s.Problem('Connection failed. Check Wi-Fi and try again.')]
+        with self.assertRaises(s.Problem):self.client.handle({'op':'feed','home':True})
+        self.assertFalse((self.client.directory/'timeline-cache.json').exists())
+        self.client.handle({'op':'logout'});self.assertFalse((self.client.directory/'timeline-cache.json').exists())
+    def test_cache_is_bounded_and_does_not_mask_http_errors(self):
+        self.http.responses=[(200,[{'id':str(i),'account':{},'content':'x'} for i in range(30)])];self.client.handle({'op':'feed','home':True})
+        self.assertEqual(len(self.client.load('timeline-cache.json',{})['posts']),s.CACHE_MAX_POSTS)
+        self.http.responses=[s.Problem('Server returned HTTP 401.',401)]
+        with self.assertRaises(s.Problem):self.client.handle({'op':'feed','home':True})
+
+    def test_focus_setting_is_persistent(self):
+        self.client.handle({'op':'save_prefs','focus':True})
+        self.assertTrue(s.Client(self.tmp.name,self.http).prefs['focus'])
+    def test_bookmark_action_is_explicit(self):
+        self.http.responses=[(200,{'bookmarked':True})]
+        self.assertTrue(self.client.handle({'op':'bookmark','target':'12'})['bookmarked'])
+        self.assertTrue(self.http.calls[-1][0].endswith('/12/bookmark'))
+        self.assertEqual(self.http.calls[-1][1]['method'],'POST')
+    def test_failed_image_download_propagates_cleanly(self):
+        self.http.responses=[(200,{'media_attachments':[{'type':'image','url':'https://cdn.example/image.png'}]})]
+        def fail(url):raise s.Problem('Could not load image.')
+        self.http.image=fail
+        with self.assertRaisesRegex(s.Problem,'Could not load image'):self.client.handle({'op':'image','target':'123','index':0})
+    def test_changing_server_removes_cached_private_posts(self):
+        self.http.responses=[(200,[{'id':'9','visibility':'direct','account':{},'content':'private'}])]
+        self.client.handle({'op':'feed','home':True})
+        self.client.handle({'op':'server','server':'example.social'})
+        self.assertFalse((self.client.directory/'timeline-cache.json').exists())
+        self.assertEqual(self.client.token,'')

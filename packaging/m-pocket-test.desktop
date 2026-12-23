@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=m pocket TEST
-Comment=Test build of M-Pocket for Cardputer Zero
+Name=MPKT Test
+Comment=M-Pocket 0.4.0 beta 1 development test
 Exec=/usr/bin/m-pocket-test
 Icon=share/images/m-pocket-test.png
 Terminal=false

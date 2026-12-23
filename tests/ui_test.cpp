@@ -7,9 +7,9 @@
 static uint32_t clockMs=0;
 static void response(const json &fields){auto v=fields;v["id"]=pendingID;v["ok"]=true;receive(v);}
 int main(int argc,char **argv){
-    assert(typedCharacter(232,false,false,false)=='.');
-    assert(typedCharacter(212,false,false,false)=='_');
-    assert(typedCharacter(31,false,false,true)=='.');
+    assert(typedCharacter(215,false,false,false)=='.');
+    assert(typedCharacter(195,false,false,false)=='_');
+    assert(typedCharacter(91,false,false,true)=='.');
     assert(typedCharacter(30,true,false,false)=='A');
     assert(typedCharacter(16,false,false,false)=='q');
     assert(typedCharacter(11,true,false,false)==')');
@@ -18,12 +18,24 @@ int main(int argc,char **argv){
     lv_display_set_buffers(d,pixels,nullptr,sizeof(pixels),LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_set_flush_cb(d,[](lv_display_t *display,const lv_area_t *,uint8_t *){lv_display_flush_ready(display);});
     ui_init();
+    lv_font_glyph_dsc_t unicodeGlyph{};assert(lv_font_get_glyph_dsc(&uiFont12,&unicodeGlyph,0x10303,0));assert(lv_font_get_glyph_dsc(&uiFont14,&unicodeGlyph,0x1553,0));assert(lv_font_get_glyph_dsc(&uiFont16,&unicodeGlyph,0x10335,0));
+    mode=Browse;running=true;escapePress();clockMs+=1500;updateEffects();lv_obj_update_layout(lv_screen_active());assert(running&&escapeHeld&&lv_obj_get_width(exitFill)==120);escapeRelease();assert(running&&!escapeHeld&&lv_obj_has_flag(exitPanel,LV_OBJ_FLAG_HIDDEN));
+    escapePress();clockMs+=3000;updateEffects();assert(!running);running=true;cancelEscape();
+    startEffect(LikeEffect);updateEffects();assert(!lv_obj_has_flag(effectCanvas,LV_OBJ_FLAG_HIDDEN));clockMs+=900;updateEffects();assert(effect==NoEffect&&lv_obj_has_flag(effectCanvas,LV_OBJ_FLAG_HIDDEN));
+    startEffect(BoostEffect);updateEffects();assert(effect==BoostEffect);clockMs+=1100;updateEffects();assert(effect==NoEffect);
     posts={{"Mira @mira@example.org","A sample post.","123",0,2,3,4}};token="test";mode=Browse;
+    posts[0].target="123";posts[0].images=2;posts[0].warning="Sensitive";posts[0].revealed=false;key('m');assert(!busy&&notice=="Reveal content warning first.");posts[0].revealed=true;key('m');assert(busy&&pendingOp=="image");response({{"width",2},{"height",1},{"pixels","APgA+A=="},{"index",0},{"count",2}});assert(mode==ImageView&&mediaPixels[1]==0xf8);key('c');assert(busy&&pendingOp=="image");response({{"width",1},{"height",1},{"pixels","H/A="},{"index",1},{"count",2}});assert(mode==ImageView&&mediaIndex==1);key(K_ESCAPE);assert(mode==Browse);posts[0].warning.clear();notice.clear();
     for(bool theme:{false,true}){darkTheme=theme;draw();lv_obj_update_layout(lv_screen_active());
         assert(!lv_obj_has_flag(timelineBar,LV_OBJ_FLAG_HIDDEN));assert(lv_obj_get_width(feedViewport)==274 && lv_obj_get_height(feedViewport)==64);
-        assert(std::string(lv_label_get_text(postActions)).find("Replies 2")!=std::string::npos);}
+        assert(std::string(lv_label_get_text(postActions)).find("Replies 2")!=std::string::npos);
+        assert(std::string(lv_label_get_text(timelineTab)).find("T switch")==std::string::npos);
+        assert(!lv_obj_has_flag(threadHint,LV_OBJ_FLAG_HIDDEN));assert(std::string(lv_label_get_text(threadHint))=="I Thread");}
     mode=Settings;draw();assert(lv_obj_has_flag(timelineBar,LV_OBJ_FLAG_HIDDEN));
+    key('7');assert(reduceAnimations);assert(std::string(lv_label_get_text(foot)).find("Reduced")!=std::string::npos);startEffect(PostEffect);assert(effect==NoEffect);key('7');assert(!reduceAnimations);
+    mode=Browse;send({{"op","feed"}});receive({{"id",pendingID},{"ok",false},{"status",0},{"error","Connection failed. Check Wi-Fi and try again."}});assert(mode==Offline);key(K_ESCAPE);assert(mode==Browse);
+    startEffect(PostEffect);assert(effect==PostEffect);clockMs+=1100;updateEffects();assert(effect==NoEffect);
     posts.clear();token.clear();mode=Browse;darkTheme=false;draw();
+    home=true;key('t');assert(home && !busy);home=false;
     auto capture=[&](const char *name){if(argc>2){lv_refr_now(d);std::ofstream out(std::string(argv[2])+"/"+name+".rgb565",std::ios::binary);out.write((char*)pixels,sizeof(pixels));}};
     capture("welcome");
     assert(mode==Browse);key('o');assert(mode==Settings);key('1');assert(darkTheme);key('2');assert(largeText);
@@ -65,6 +77,23 @@ int main(int argc,char **argv){
     key('a',"sensitive-token");draw();assert(std::string(lv_label_get_text(body)).find("sensitive-token")==std::string::npos);
     key(K_ENTER);assert(input.empty());response({{"authenticated",true}});assert(home && !token.empty() && pendingOp=="feed");
     response({{"posts",json::array()}});assert(!busy);
+    // v0.3 navigation, nested thread restore, account management and themes.
+    token="signed-in";home=true;mode=Browse;searchView=false;nestedView=false;busy=false;notice.clear();
+    posts={{"Me @me","Post","90",0}};posts[0].target="90";indexPost=0;
+    key('g');assert(pendingOp=="favourites");response({{"posts",json::array({{{"id","80"},{"target","80"},{"title","Liked"},{"body","Saved"}}})}});
+    assert(searchView&&viewTitle=="Favorites"&&posts[0].id=="80");
+    key('i');assert(pendingOp=="thread");response({{"target","80"},{"posts",json::array({{{"id","79"},{"target","79"},{"title","Parent"},{"body","Hi"}},{{"id","80"},{"target","80"},{"title","Liked"},{"body","Saved"}}})}});
+    assert(nestedView&&indexPost==1);
+    key(K_ESCAPE);assert(viewTitle=="Favorites"&&posts[0].id=="80");key(K_ESCAPE);assert(!searchView&&posts[0].id=="90");
+    key('u');assert(mode==AccountSearch);key('a',"alice");key(K_ENTER);assert(pendingOp=="account_search");
+    response({{"accounts",json::array({{{"id","12"},{"name","Alice"},{"acct","alice"},{"note","Hello"}}})}});assert(mode==AccountList);
+    key(K_ENTER);assert(pendingOp=="profile");response({{"account_id","12"},{"name","Alice"},{"acct","alice"},{"note","Hello"},{"following",false}});assert(mode==Profile);
+    input="Alice\n"+std::string(600,'a');detailScroll=0;draw();key('x');assert(detailScroll>0);key('a');assert(detailScroll==0);
+    key('f');assert(pendingOp=="follow");response({{"following",true}});assert(following);key(K_ESCAPE);key(K_ESCAPE);assert(mode==Browse);
+    key('j');assert(pendingOp=="notifications");response({{"notifications",json::array({{{"account","alice"},{"type","mention"},{"body","Hello"},{"target","90"}}})}});assert(mode==Notifications);key(K_ESCAPE);
+    key('e');assert(pendingOp=="post_owner");response({{"owner",true}});assert(mode==PostMenu);key('1');assert(pendingOp=="edit_source");response({{"text","hello"},{"warning","cw"}});assert(mode==EditText);key(K_ENTER);assert(mode==EditWarning);key(K_ENTER);assert(mode==EditConfirm);key('n');assert(mode==Browse);
+    key('e');response({{"owner",true}});key('2');assert(mode==DeleteConfirm);outgoing.clear();key('n');assert(outgoing.empty());
+    key('o');for(bool dark:{false,true}){darkTheme=dark;for(int i=0;i<6;i++){int before=themeColor;key('6');assert(themeColor==(before+1)%6);assert(lv_color_to_u32(lv_obj_get_style_bg_color(keybar,LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(dark?themeDarkPanels[themeColor]:themeAccents[themeColor])));}}key(K_ESCAPE);
     if(argc>1){
         outgoing.clear();incoming.clear();busy=false;
         char tmp[]="/tmp/m-pocket-ipc-XXXXXX";char *directory=mkdtemp(tmp);assert(directory);
@@ -80,5 +109,14 @@ int main(int argc,char **argv){
         if(old)setenv("XDG_CONFIG_HOME",oldValue.c_str(),1);else unsetenv("XDG_CONFIG_HOME");
         puts("Real helper IPC and settings persistence across restart passed.");
     }
+    // Offline actions stay local; focus and quick actions remain keyboard-accessible.
+    token="signed-in";home=true;mode=Browse;searchView=false;busy=false;timelineOffline=true;
+    posts={{"A","Cached","123",0},{"B","Cached","122",0}};posts[0].target="123";posts[0].accountID="7";indexPost=0;offlineRefreshed="11-27 10:15";outgoing.clear();draw();
+    assert(std::string(lv_label_get_text(timelineTitle)).find("Offline")!=std::string::npos);
+    key('v');assert(outgoing.empty() && !busy);key('k');assert(mode==QuickActions);key('4');assert(!busy);key(K_ESCAPE);
+    key('o');bool oldFocus=focusMode;key('8');assert(focusMode!=oldFocus);key(K_ESCAPE);draw();assert(lv_obj_get_height(feedViewport)==(focusMode?94:64));capture("focus-offline");
+    mode=ImageView;mediaWidth=320;mediaHeight=138;mediaZoom=256;mediaPanX=mediaPanY=0;busy=false;
+    lv_canvas_set_buffer(mediaCanvas,mediaPixels,320,138,LV_COLOR_FORMAT_RGB565);lv_image_set_pivot(mediaCanvas,160,69);draw();
+    key('2');assert(mediaZoom==384);capture("image-zoom");key('d');assert(mediaPanX==-20);key('1');assert(mediaZoom==256&&mediaPanX==0);key(K_ESCAPE);assert(mode==Browse);
     lv_deinit();puts("UI tests passed: settings, scroll bounds, paging, refresh, QR fallback, masking, compose cancel, sign-out.");
 }

@@ -10,8 +10,8 @@ import struct
 import sys
 import tarfile
 
-VERSION='0.2.2~symbeta1'
-TEST_VERSION='0.2.2~beta1'
+VERSION='0.4.0~beta1'
+TEST_VERSION='0.4.0~beta1'
 
 def archive(files):
     output=io.BytesIO()
@@ -49,10 +49,10 @@ Priority: optional
 Architecture: arm64
 Maintainer: m pocket local build <local@localhost>
 Installed-Size: {math.ceil(size/1024)}
-Depends: libc6 (>= 2.38), libstdc++6 (>= 11), libgcc-s1, python3 (>= 3.9), ca-certificates
-Description: Mastodon client for Cardputer Zero ({'test build' if test_build else 'hardware-test beta'})
+Depends: libc6 (>= 2.38), libstdc++6 (>= 11), libgcc-s1, python3 (>= 3.9), python3-pil, ca-certificates
+Description: Mastodon client for Cardputer Zero ({'test build' if test_build else 'beta release'})
  Saved login, paged feeds, search, replies, boosts, and content warnings.
- Native 320x170 Linux framebuffer application. {'Install alongside M-Pocket.' if test_build else 'Physical hardware validation is still required before public release.'}
+ Native 320x170 Linux framebuffer application. {'Install alongside M-Pocket.' if test_build else 'Cardputer Zero ARM64 beta release.'}
 '''.encode()
     checksums=''.join(hashlib.md5(data).hexdigest()+'  '+name+'\n' for name,data,_ in files).encode()
     members=[('debian-binary',b'2.0\n'),('control.tar.gz',archive([('control',control,0o644),('md5sums',checksums,0o644)])),('data.tar.gz',archive(files))]
