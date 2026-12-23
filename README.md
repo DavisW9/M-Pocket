@@ -1,32 +1,65 @@
-# M-Pocket v0.4.0-beta1 — beta
+# M-Pocket
 
-This beta is based on v0.3.0-beta1. The related TEST build received a device startup smoke test; full physical-device feature testing remains outstanding.
+An open-source Mastodon client for the **M5Stack Cardputer Zero**. Read your timeline, post, reply, boost, and browse the fediverse from its 320 × 170 screen.
 
-## New controls
+**Current beta: [v0.4.0-beta1](https://github.com/DavisW9/M-Pocket/releases/tag/v0.4.0-beta1)** · [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) · [Report a bug](https://github.com/DavisW9/M-Pocket/issues)
 
-- **K** opens actions for Reply, Like, Boost, Bookmark and View Profile. Bookmark depends on the server and token permissions.
-- In settings, **8** toggles focus mode. The preference is saved.
-- In the image viewer, **1/2** zoom, **A/D** pan horizontally, **F/X** pan vertically and **Z/C** switch attachments.
+## What's new in v0.4.0-beta1
 
-The latest home timeline is saved privately for up to seven days and at most 20 posts. Offline mode displays the refresh time. The cache is cleared on sign-out or account change; actions are not queued offline.
+- **Offline timeline:** Read up to 20 recently cached home posts without Wi-Fi. The app shows when the cache was last refreshed. Posts are retained for up to seven days.
+- **Quick actions:** Press **K** on a post for Reply, Like, Boost, Bookmark and View Profile. Bookmarks depend on server support and your token's permissions.
+- **Image viewer:** Zoom and pan attached images and move between attachments.
+- **Focus mode:** Reduce interface elements to give posts more reading space. Your preference is saved.
 
-## Known unfinished work
+M-Pocket also supports saved login, post and account search, notifications, favorites, replies, boosts, content warnings, following accounts, and editing or deleting your own posts. Editing posts with polls is disabled. Server support and account permissions can affect some features.
 
-Full-screen image layout, detailed failure/retry handling, a complete accessibility/320×170 review and additional regression testing are still needed. The regular package has not yet received a physical-device feature test.
+## Install
 
-## v0.3 baseline notes
+This package is for **Cardputer Zero running Linux ARM64**. It is not firmware for the original ESP32 Cardputer or Cardputer ADV.
 
-M-Pocket is a Mastodon client for the Cardputer Zero. This beta package installs as `m-pocket`.
+Download the [v0.4.0-beta1 ARM64 package](https://github.com/DavisW9/M-Pocket/releases/download/v0.4.0-beta1/m-pocket_0.4.0.beta1_arm64.deb), or run this on your Cardputer:
 
-**Saved data:** The app stores its login and settings in `~/.config/m-pocket/` (or under `XDG_CONFIG_HOME`).
+```sh
+wget -qO /tmp/m-pocket.deb https://github.com/DavisW9/M-Pocket/releases/download/v0.4.0-beta1/m-pocket_0.4.0.beta1_arm64.deb && sudo apt install -y /tmp/m-pocket.deb
+```
 
-## Install on Cardputer Zero
+Open **M-Pocket** from the launcher. If it doesn't appear immediately, reopen the launcher. The [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) may offer a different version.
 
-Download the ARM64 `.deb` from the [v0.4.0-beta1 GitHub release](https://github.com/DavisW9/M-Pocket/releases/tag/v0.4.0-beta1), then install it with `sudo apt install ./m-pocket_0.4.0.beta1_arm64.deb` and open M-Pocket in the launcher.
+## Sign in
 
-## Build the package
+Connect the Cardputer to Wi-Fi, press **S** to choose your Mastodon server, then press **L** to display a QR code. Scan it with your phone and approve access on your server. You may need to sign in on your phone first.
 
-The default build targets the Cardputer Zero (Linux ARM64) and requires CMake 3.20+, an AArch64 Linux cross compiler, Python 3.9+, LVGL 9.5.0, and the Cardputer BSP v0.0.4. Set `CM0_SDK_ROOT` to your extracted BSP directory.
+If QR sign-in is unavailable, press **A** to use an access token. Enter a token created on your server, not your account password. Available features depend on the token's permissions and your server.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| **Z / C** | Previous / next post |
+| **F / X** | Scroll up / down |
+| **R** | Refresh the timeline |
+| **K** | Open quick actions for the selected post |
+| **N / P** | Compose a new post / reply |
+| **V / B** | Like / boost; press again to undo |
+| **W** | Reveal or hide a content warning |
+| **M** | Open an attached image |
+| **I / G / J** | Conversation / favorites / notifications |
+| **Q / U** | Search posts / accounts |
+| **E** | Edit or delete your own post |
+| **O** | Open settings |
+| **Esc** | Go back; hold for three seconds to exit from the feed |
+
+In the image viewer, use **1 / 2** to zoom, **A / D** to pan horizontally, **F / X** to pan vertically and **Z / C** to switch attachments. In settings, **1** switches light/dark, **2** changes text size, **6** cycles colors, **7** toggles reduced animations and **8** toggles focus mode.
+
+## Offline data and privacy
+
+M-Pocket saves the most recent home timeline locally for the signed-in session. It preserves post visibility, clears the cache when you sign out or switch accounts, and does not queue actions to send later. The app also stores your login and settings under `~/.config/m-pocket/` (or `$XDG_CONFIG_HOME/m-pocket/`).
+
+The local data is not encrypted by M-Pocket, so anyone with access to your Linux account or unencrypted device storage may be able to read it. QR sign-in uses the M-Pocket callback service; timeline requests go directly to your Mastodon server.
+
+## Build and test
+
+Building for the device requires CMake 3.20+, an AArch64 Linux cross compiler, Python 3.9+, and the Cardputer BSP v0.0.4. LVGL is included in `vendor/lvgl`.
 
 ```sh
 cmake -S . -B build-arm64 \
@@ -36,16 +69,10 @@ cmake -S . -B build-arm64 \
   -DPOCKET_TEST_BUILD=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build-arm64 -j 4
 DESTDIR="$PWD/stage" cmake --install build-arm64
-python3 packaging/build_deb.py stage m-pocket_0.4.0~beta1_arm64.deb
+python3 packaging/build_deb.py stage 'm-pocket_0.4.0~beta1_arm64.deb'
 ```
 
-Install the resulting package on a Cardputer Zero and open **M-Pocket** from the launcher.
-
-Press **M** on a post with images to open its attachments; use **Z/C** to switch images and tap **Esc** to return. Reveal a content warning before opening the images. The image viewer requires the Debian package `python3-pil`, which is listed as a package dependency.
-
-The app includes Noto glyphs for extended Latin, Greek, Cyrillic, Canadian Aboriginal syllabics, Old Italic and Gothic. This does not cover every Unicode character or emoji. The generated fonts use Noto Sans, Noto Sans Canadian Aboriginal, Noto Sans Old Italic and Noto Sans Gothic from [Noto Fonts](https://github.com/notofonts/noto-fonts), under the SIL Open Font License in `src/fonts/OFL.txt`.
-
-## Tests
+For host tests (including image tests, which require Pillow):
 
 ```sh
 python3 -m unittest discover -s tests -p '*service*.py'
@@ -54,10 +81,4 @@ cmake --build build-tests -j 4
 ctest --test-dir build-tests --output-on-failure
 ```
 
-Do not commit access tokens, saved sessions, registration credentials, or local build artifacts. The `callback-service` directory is included as source; publishing it is a separate operation.
-
-## Keyboard controls
-
-In the feed, press **I** for the current conversation, **G** for favorites, **J** for notifications, **U** to search accounts, or **E** to manage your own post. Use **Z/C** to move between items and **Esc** to go back. In an account profile, **F** follows or unfollows.
-
-In settings, **7** toggles reduced animations, **1** changes light or dark mode and **6** cycles red, orange, yellow, green, blue, and purple. Both settings are saved. The app requires the additional permissions requested at sign-in for notifications, favorites, and follows. Posts with polls cannot be edited in this build because saving could reset votes.
+The related TEST build passed a Cardputer startup smoke test and simulated offline-cache and settings checks. Full physical keyboard, real-account, image and accessibility testing remains outstanding. M-Pocket includes Noto fonts under the [SIL Open Font License](src/fonts/OFL.txt); the app itself is [MIT licensed](LICENSE).
