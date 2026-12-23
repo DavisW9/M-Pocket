@@ -44,8 +44,10 @@ static void dispatchKey(unsigned code,bool repeated){
 static void readKeyboard(int fd){
     input_event event;
     for(int n=0;n<64 && read(fd,&event,sizeof(event))==(ssize_t)sizeof(event);n++){
-        if(event.type==EV_SYN && event.code==SYN_DROPPED){heldCode=0;leftShift=rightShift=false;resetSymLayer();continue;}
+        if(event.type==EV_SYN && event.code==SYN_DROPPED){heldCode=0;leftShift=rightShift=false;cancelEscape();resetSymLayer();continue;}
         if(event.type!=EV_KEY)continue;
+        if(event.code==KEY_ESC){if(event.value==1)escapePress();else if(event.value==0)escapeRelease();continue;}
+        if(escapeHeld)continue;
         if(event.code==KEY_LEFTSHIFT){leftShift=event.value!=0;continue;}
         if(event.code==KEY_RIGHTSHIFT){rightShift=event.value!=0;continue;}
         if(event.code==KEY_CAPSLOCK){if(event.value==1)caps=!caps;continue;}

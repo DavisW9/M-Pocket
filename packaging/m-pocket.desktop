@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=m pocket
+Name=M-Pocket
 Comment=Mastodon for Cardputer Zero
 Exec=/usr/bin/m-pocket
 Icon=share/images/m-pocket.png

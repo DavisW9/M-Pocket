@@ -3,6 +3,10 @@
 import base64
 import hashlib
 import html
+import http.client
+import io
+import ipaddress
+import socket
 from html.parser import HTMLParser
 import json
 import os
@@ -19,8 +23,10 @@ import urllib.request
 from email.utils import parsedate_to_datetime
 
 RELAY = 'https://pocket-mastodon-callback.davforge.workers.dev'
-SCOPES = 'read:statuses read:search write:statuses write:favourites'
+SCOPES = 'read:statuses read:search read:favourites read:notifications read:accounts read:follows write:statuses write:favourites write:follows'
 MAX_RESPONSE = 2 * 1024 * 1024
+CACHE_MAX_AGE = 7 * 24 * 60 * 60
+CACHE_MAX_POSTS = 20
 
 class Problem(Exception):
     def __init__(self, message, status=0, retry=0):
@@ -51,11 +57,11 @@ class Http:
         self.opener=urllib.request.build_opener(NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     def request(self, url, method='GET', token='', form=None, payload=None):
         if not url.startswith('https://'): raise Problem('HTTPS is required.')
-        headers={'Accept':'application/json','User-Agent':'m-pocket/0.2.0-beta3'}
+        headers={'Accept':'application/json','User-Agent':'m-pocket/0.4.0-beta1'}
         if token: headers['Authorization']='Bearer '+token
         body=None
         if form is not None:
-            body=urllib.parse.urlencode(form).encode();headers['Content-Type']='application/x-www-form-urlencoded'
+            body=urllib.parse.urlencode(form,doseq=True).encode();headers['Content-Type']='application/x-www-form-urlencoded'
         if payload is not None:
             body=json.dumps(payload).encode();headers['Content-Type']='application/json'
         try:
@@ -68,6 +74,34 @@ class Http:
             raise Problem('Too many requests. Wait and retry.' if error.code==429 else 'Server returned HTTP '+str(error.code)+'.',error.code,delay)
         except (urllib.error.URLError,TimeoutError,OSError): raise Problem('Connection failed. Check Wi-Fi and try again.')
         except (ValueError, UnicodeError): raise Problem('Invalid server response.')
+
+    def image(self,url,redirects=0):
+        try:
+            if redirects>3:raise ValueError()
+            parsed=urllib.parse.urlsplit(url)
+            if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.port not in (None,443):raise ValueError()
+            addresses=socket.getaddrinfo(parsed.hostname,443,type=socket.SOCK_STREAM)
+            if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):raise ValueError()
+            class PinnedHTTPS(http.client.HTTPSConnection):
+                def connect(self):
+                    raw=socket.create_connection((addresses[0][4][0],443),self.timeout)
+                    try:self.sock=self._context.wrap_socket(raw,server_hostname=self.host)
+                    except Exception:raw.close();raise
+            conn=PinnedHTTPS(parsed.hostname,timeout=15,context=ssl.create_default_context())
+            try:
+                path=urllib.parse.urlunsplit(('', '', parsed.path or '/',parsed.query,''))
+                conn.request('GET',path,headers={'Accept':'image/*','User-Agent':'m-pocket/0.4.0-beta1'})
+                res=conn.getresponse()
+                if res.status in (301,302,303,307,308):
+                    location=res.getheader('Location')
+                    if not location:raise Problem('Could not load image.')
+                    return self.image(urllib.parse.urljoin(url,location),redirects+1)
+                if res.status!=200:raise Problem('Could not load image.')
+                data=res.read(4*1024*1024+1)
+            finally:conn.close()
+            if len(data)>4*1024*1024:raise Problem('Image is too large.')
+            return data
+        except (ValueError,OSError,urllib.error.URLError,http.client.HTTPException):raise Problem('Could not load image.')
 
 class PlainText(HTMLParser):
     def __init__(self):super().__init__(convert_charrefs=True);self.parts=[]
@@ -95,18 +129,20 @@ def posts_from(data):
         text=PlainText.convert(post.get('content'))
         warning=post.get('spoiler_text')
         warning=warning.strip()[:512] if isinstance(warning,str) else ''
-        if post.get('media_attachments'):text+='\n[Media attached]'
+        media=post.get('media_attachments',[])
+        images=sum(1 for m in media[:16] if isinstance(m,dict) and m.get('type')=='image') if isinstance(media,list) else 0
+        if images:text+='\n[M View image]'
         counts={}
         for src,dst in (('replies_count','replies'),('reblogs_count','boosts'),('favourites_count','favourites')):
             value=post.get(src);counts[dst]=max(0,min(value,2147483647)) if isinstance(value,int) and not isinstance(value,bool) else 0
         target=post.get('id') if isinstance(post.get('id'),str) else original['id']
         visibility=post.get('visibility') if post.get('visibility') in ('public','unlisted','private','direct') else 'unknown'
-        result.append({'id':original['id'],'target':target,'acct':acct,'visibility':visibility,'warning':warning,'boosted':post.get('reblogged') is True,'favourited':post.get('favourited') is True,'title':name+' @'+acct,'body':text[:8192] + ('\n[Long post truncated]' if len(text)>8192 else ''),**counts})
+        result.append({'id':original['id'],'target':target,'acct':acct,'visibility':visibility,'warning':warning,'images':images,'boosted':post.get('reblogged') is True,'favourited':post.get('favourited') is True,'bookmarked':post.get('bookmarked') is True,'account_id':str(account.get('id','')),'title':name+' @'+acct,'body':text[:8192] + ('\n[Long post truncated]' if len(text)>8192 else ''),**counts})
     return result
 
 class Client:
     def __init__(self, config_dir=None, http=None):
-        self.directory=Path(config_dir or os.environ.get('XDG_CONFIG_HOME',str(Path.home()/'.config')))/'m-pocket'
+        self.directory=Path(config_dir or os.environ.get('XDG_CONFIG_HOME',str(Path.home()/'.config')))/('m-pocket-test' if os.environ.get('M_POCKET_TEST') == '1' else 'm-pocket')
         self.directory.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.directory.chmod(0o700)
         self.http=http or Http();self.token='';self.auth=None;self.retry_at=0;self.poll_failures=0
@@ -116,6 +152,7 @@ class Client:
         saved=self.load('session.json',{})
         candidate=saved.get('token','')
         if saved.get('server')==self.server and isinstance(candidate,str) and re.fullmatch(r'[A-Za-z0-9._~+/=-]{1,4096}',candidate):self.token=candidate
+        self.prune_timeline_cache()
     def load(self,name,default):
         try:
             value=json.loads((self.directory/name).read_text())
@@ -128,11 +165,26 @@ class Client:
             os.replace(path,self.directory/name)
         finally:
             if os.path.exists(path):os.unlink(path)
+    def prune_timeline_cache(self):
+        cached=self.load('timeline-cache.json',{})
+        stamp=cached.get('refreshed',0)
+        if cached and (not self.token or cached.get('identity')!=self.cache_identity() or not isinstance(stamp,(int,float)) or not 0<=time.time()-stamp<=CACHE_MAX_AGE):
+            try:(self.directory/'timeline-cache.json').unlink(missing_ok=True)
+            except OSError:pass
+    def clear_timeline_cache(self):
+        try:
+            (self.directory/'timeline-cache.json').unlink(missing_ok=True)
+            (self.directory/'last-read.json').unlink(missing_ok=True)
+        except OSError:raise Problem('Could not clear offline timeline.')
+    def cache_identity(self):
+        return hashlib.sha256((self.server+'\0'+self.token).encode()).hexdigest()
     def remember(self,candidate):
+        if candidate != self.token:self.clear_timeline_cache()
         try:self.save('session.json',{'server':self.server,'token':candidate})
         except OSError:raise Problem('Could not save login on device.')
         self.token=candidate
     def forget(self):
+        self.clear_timeline_cache()
         try:(self.directory/'session.json').unlink(missing_ok=True)
         except OSError:raise Problem('Could not remove saved login.')
         self.token=''
@@ -161,7 +213,7 @@ class Client:
             registry[key]={k:registration[k] for k in ('client_id','client_secret')};self.save('registrations.json',registry)
         verifier=secrets.token_hex(32);state=secrets.token_hex(32)
         challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-        try:status,pairing=self.http.request(RELAY+'/sessions',method='POST',payload={'state':state,'server':self.server,'client_id':registration['client_id'],'challenge':challenge,'search':True,'favourites':True})
+        try:status,pairing=self.http.request(RELAY+'/sessions',method='POST',payload={'state':state,'server':self.server,'client_id':registration['client_id'],'challenge':challenge,'search':True,'favourites':True,'v03':True})
         except Problem: return {'fallback':True,'message':'QR service unavailable. Use an access token.'}
         if status!=201 or not isinstance(pairing,dict) or not isinstance(pairing.get('poll_secret'),str):return {'fallback':True,'message':'QR service unavailable. Use an access token.'}
         self.auth={**registration,'verifier':verifier,'state':state,'poll_secret':pairing['poll_secret'],'expires':time.monotonic()+600}
@@ -202,7 +254,9 @@ class Client:
         op=command.get('op')
         if op=='prefs':return {'prefs':{**self.prefs,'server':self.server},'authenticated':bool(self.token)}
         if op=='save_prefs':
-            self.prefs.update(dark=bool(command.get('dark')),large=bool(command.get('large')),server=self.server);self.save('preferences.json',self.prefs);return {}
+            color=command.get('color',self.prefs.get('color',5))
+            if not isinstance(color,int) or isinstance(color,bool) or not 0<=color<=5:raise Problem('Invalid theme color.')
+            self.prefs.update(dark=bool(command.get('dark')),large=bool(command.get('large')),color=color,reduce_animations=bool(command.get('reduce_animations',self.prefs.get('reduce_animations',False))),focus=bool(command.get('focus',self.prefs.get('focus',False))),server=self.server);self.save('preferences.json',self.prefs);return {}
         if op=='server':
             host=hostname(command.get('server',''));self.cancel();self.forget();self.server=host;self.retry_at=0;self.prefs['server']=host;self.save('preferences.json',self.prefs);return {'server':host}
         if op=='login':return self.login()
@@ -210,6 +264,28 @@ class Client:
         if op=='cancel':self.cancel();return {}
         if op=='token':return self.manual(command.get('token',''))
         if op=='logout':self.cancel();self.forget();return {'signed_out':True}
+        if op=='image':
+            target=command.get('target','');index=command.get('index',0)
+            if not isinstance(target,str) or not re.fullmatch(r'[0-9]{1,40}',target) or not isinstance(index,int) or isinstance(index,bool) or not 0<=index<16:raise Problem('Invalid image request.')
+            _,post=self.mastodon('/api/v1/statuses/'+target,token=self.token)
+            media=post.get('media_attachments',[]) if isinstance(post,dict) else []
+            images=[m for m in media[:16] if isinstance(m,dict) and m.get('type')=='image'] if isinstance(media,list) else []
+            if index>=len(images):raise Problem('Image is no longer available.')
+            url=images[index].get('preview_url') or images[index].get('url')
+            if not isinstance(url,str):raise Problem('Image is unavailable.')
+            try:
+                from PIL import Image, ImageOps
+                Image.MAX_IMAGE_PIXELS=16000000
+                with Image.open(io.BytesIO(self.http.image(url))) as im:
+                    if im.width*im.height>16000000:raise Problem('Image is too large.')
+                    im=ImageOps.exif_transpose(im);im.thumbnail((320,138));im=im.convert('RGB')
+                    rgb=bytearray()
+                    samples=iter(im.tobytes())
+                    for r,g,b in zip(samples,samples,samples):
+                        value=((r>>3)<<11)|((g>>2)<<5)|(b>>3);rgb.extend((value&255,value>>8))
+                    return {'width':im.width,'height':im.height,'pixels':base64.b64encode(rgb).decode(),'index':index,'count':len(images)}
+            except ImportError:raise Problem('Image support is not installed.')
+            except (OSError,ValueError,Image.DecompressionBombError):raise Problem('Could not decode image.')
         if op=='feed':
             home=bool(command.get('home',True))
             if home and not self.token:raise Problem('Sign in to read your home feed.')
@@ -219,8 +295,21 @@ class Client:
                 cursor=command['max_id']
                 if not isinstance(cursor,str) or not re.fullmatch(r'[0-9]{1,40}',cursor):raise Problem('Invalid feed cursor.')
                 query['max_id']=cursor
-            _,data=self.mastodon('/api/v1/timelines/'+('home' if home else 'public')+'?'+urllib.parse.urlencode(query),token=self.token)
-            return {'posts':posts_from(data)}
+            try:
+                _,data=self.mastodon('/api/v1/timelines/'+('home' if home else 'public')+'?'+urllib.parse.urlencode(query),token=self.token)
+            except Problem as error:
+                if home and self.token and not command.get('max_id') and str(error)=='Connection failed. Check Wi-Fi and try again.':
+                    self.prune_timeline_cache()
+                    cached=self.load('timeline-cache.json',{})
+                    stamp=cached.get('refreshed',0)
+                    if cached.get('identity')==self.cache_identity() and isinstance(stamp,(int,float)) and 0<=time.time()-stamp<=CACHE_MAX_AGE and isinstance(cached.get('posts'),list):
+                        return {'posts':cached['posts'][:CACHE_MAX_POSTS], 'offline':True, 'refreshed':time.strftime('%Y-%m-%d %H:%M',time.localtime(stamp))}
+                raise
+            posts=posts_from(data)
+            if home and self.token and not command.get('max_id'):
+                try:self.save('timeline-cache.json',{'identity':self.cache_identity(),'refreshed':time.time(),'posts':posts[:CACHE_MAX_POSTS]})
+                except OSError:pass
+            return {'posts':posts, 'offline':False}
         if op=='search':
             if not self.token:raise Problem('Sign in to search.')
             query=command.get('query','')
@@ -232,6 +321,85 @@ class Client:
                 raise
             if not isinstance(data,dict):raise Problem('Invalid search response.')
             return {'posts':posts_from(data.get('statuses',[]))}
+        if op=='notifications':
+            if not self.token:raise Problem('Sign in to view notifications.')
+            _,data=self.mastodon('/api/v1/notifications?limit=20',token=self.token)
+            if not isinstance(data,list):raise Problem('Invalid notifications response.')
+            notifications=[]
+            for item in data:
+                if not isinstance(item,dict):continue
+                kind=item.get('type','')
+                if kind not in ('mention','status','follow','follow_request','reblog','favourite'):continue
+                account=item.get('account') if isinstance(item.get('account'),dict) else {}
+                status=item.get('status') if isinstance(item.get('status'),dict) else {}
+                notifications.append({'type':kind,'account':str(account.get('acct',''))[:200], 'body':PlainText.convert(status.get('content'))[:1000], 'target':str(status.get('id',''))})
+            return {'notifications':notifications}
+        if op=='account_search':
+            if not self.token:raise Problem('Sign in to search accounts.')
+            query=command.get('query','')
+            if not isinstance(query,str) or not query.strip() or len(query)>200:raise Problem('Enter a search of 1-200 characters.')
+            params=urllib.parse.urlencode({'q':query.strip(),'type':'accounts','limit':'20','resolve':'false'})
+            _,data=self.mastodon('/api/v2/search?'+params,token=self.token)
+            if not isinstance(data,dict) or not isinstance(data.get('accounts',[]),list):raise Problem('Invalid search response.')
+            accounts=[]
+            for a in data.get('accounts',[]):
+                if isinstance(a,dict) and isinstance(a.get('id'),str):accounts.append({'id':a['id'],'acct':str(a.get('acct',''))[:200],'name':str(a.get('display_name') or a.get('acct',''))[:200],'note':PlainText.convert(a.get('note'))[:1000]})
+            return {'accounts':accounts}
+        if op in ('profile','follow','unfollow'):
+            if not self.token:raise Problem('Sign in to manage follows.')
+            target=command.get('target','')
+            if not isinstance(target,str) or not re.fullmatch(r'[0-9]{1,40}',target):raise Problem('Invalid account ID.')
+            if op=='profile':
+                _,account=self.mastodon('/api/v1/accounts/'+target,token=self.token)
+                _,relations=self.mastodon('/api/v1/accounts/relationships?'+urllib.parse.urlencode({'id[]':target}),token=self.token)
+                if not isinstance(account,dict) or not isinstance(relations,list) or not relations or not isinstance(relations[0],dict):raise Problem('Invalid account response.')
+                return {'account_id':target,'name':str(account.get('display_name') or account.get('acct',''))[:200],'acct':str(account.get('acct',''))[:200],'note':PlainText.convert(account.get('note'))[:1000],'following':relations[0].get('following') is True,'requested':relations[0].get('requested') is True}
+            _,relation=self.mastodon('/api/v1/accounts/'+target+'/'+op,method='POST',token=self.token)
+            if not isinstance(relation,dict):raise Problem('Invalid follow response.')
+            return {'following':relation.get('following') is True,'requested':relation.get('requested') is True}
+        if op in ('post_owner','edit_source','edit','delete'):
+            if not self.token:raise Problem('Sign in to manage posts.')
+            target=command.get('target','')
+            if not isinstance(target,str) or not re.fullmatch(r'[0-9]{1,40}',target):raise Problem('Invalid post ID.')
+            _,me=self.mastodon('/api/v1/accounts/verify_credentials',token=self.token)
+            _,post=self.mastodon('/api/v1/statuses/'+target,token=self.token)
+            if not isinstance(me,dict) or not isinstance(post,dict) or not isinstance(post.get('account'),dict) or not me.get('id') or me.get('id')!=post['account'].get('id'):raise Problem('You can only change your own posts.')
+            if op=='post_owner':return {'owner':True}
+            if op in ('edit_source','edit') and post.get('poll'):raise Problem('Editing posts with polls is not supported.')
+            if op=='edit_source':
+                _,source=self.mastodon('/api/v1/statuses/'+target+'/source',token=self.token)
+                if not isinstance(source,dict) or not isinstance(source.get('text'),str):raise Problem('Cannot retrieve editable post.')
+                return {'text':source['text'],'warning':source.get('spoiler_text','')}
+            if op=='delete':
+                self.mastodon('/api/v1/statuses/'+target,method='DELETE',token=self.token)
+                return {'deleted':True}
+            text=command.get('text','');warning=command.get('warning','')
+            if not isinstance(text,str) or not text.strip() or len(text)>500 or not isinstance(warning,str) or len(warning)>500:raise Problem('Use 1-500 characters for the post.')
+            form={'status':text,'spoiler_text':warning,'sensitive':'true' if warning or post.get('sensitive') else 'false'}
+            if isinstance(post.get('language'),str) and post['language']:form['language']=post['language']
+            media=post.get('media_attachments',[])
+            if not isinstance(media,list) or any(not isinstance(item,dict) or not isinstance(item.get('id'),str) for item in media):raise Problem('Could not preserve post attachments.')
+            if media:form['media_ids[]']=[item['id'] for item in media]
+            self.mastodon('/api/v1/statuses/'+target,method='PUT',token=self.token,form=form)
+            return {'edited':True}
+        if op=='favourites':
+            if not self.token:raise Problem('Sign in to view favorites.')
+            try:_,data=self.mastodon('/api/v1/favourites?limit=20',token=self.token)
+            except Problem as error:
+                if error.status==403:raise Problem('Favorites permission needed. Sign in again.',403)
+                raise
+            return {'posts':posts_from(data)}
+        if op=='thread':
+            if not self.token:raise Problem('Sign in to view conversations.')
+            target=command.get('target','')
+            if not isinstance(target,str) or not re.fullmatch(r'[0-9]{1,40}',target):raise Problem('Invalid post ID.')
+            _,post=self.mastodon('/api/v1/statuses/'+target,token=self.token)
+            _,context=self.mastodon('/api/v1/statuses/'+target+'/context',token=self.token)
+            if not isinstance(post,dict) or not isinstance(context,dict):raise Problem('Invalid conversation response.')
+            ancestors=context.get('ancestors',[]);descendants=context.get('descendants',[])
+            if not isinstance(ancestors,list) or not isinstance(descendants,list):raise Problem('Invalid conversation response.')
+            ancestors=ancestors[-100:]
+            return {'posts':posts_from(ancestors+[post]+descendants[:199-len(ancestors)]),'target':target}
         if op=='favourite':
             if not self.token:raise Problem('Sign in before liking.')
             target=command.get('target','')
@@ -244,6 +412,16 @@ class Client:
             if not isinstance(result,dict) or not isinstance(result.get('favourited'),bool):raise Problem('Invalid like response.')
             count=result.get('favourites_count',0)
             return {'favourited':result['favourited'],'target':target,'favourites':max(0,count) if isinstance(count,int) and not isinstance(count,bool) else 0}
+        if op=='bookmark':
+            if not self.token:raise Problem('Sign in before bookmarking.')
+            target=command.get('target','')
+            if not isinstance(target,str) or not re.fullmatch(r'[0-9]{1,40}',target):raise Problem('Invalid post ID.')
+            try:_,result=self.mastodon('/api/v1/statuses/'+target+('/unbookmark' if command.get('undo') is True else '/bookmark'),method='POST',token=self.token)
+            except Problem as error:
+                if error.status==403:raise Problem('Bookmark permission unavailable.',403)
+                raise
+            if not isinstance(result,dict) or not isinstance(result.get('bookmarked'),bool):raise Problem('Invalid bookmark response.')
+            return {'target':target,'bookmarked':result['bookmarked']}
         if op=='boost':
             if not self.token:raise Problem('Sign in before boosting.')
             target=command.get('target','')

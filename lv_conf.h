@@ -14,6 +14,7 @@
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_16 1
 #define LV_FONT_MONTSERRAT_20 1
+#define LV_USE_FONT_COMPRESSED 1
 #define LV_USE_QRCODE 1
 #define LV_USE_CANVAS 1
 #ifdef __linux__
