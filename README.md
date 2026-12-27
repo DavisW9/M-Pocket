@@ -4,6 +4,12 @@ An open-source Mastodon client for the **M5Stack Cardputer Zero**. Read your tim
 
 **Current beta: [v0.4.0-beta1](https://github.com/DavisW9/M-Pocket/releases/tag/v0.4.0-beta1)** · [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) · [Report a bug](https://github.com/DavisW9/M-Pocket/issues)
 
+## Upcoming v0.4.5-beta1
+
+- Profiles show follower, following and post counts where available; press **P** to browse recent posts.
+- Large text also applies to profiles, account results and notifications.
+- Offline settings let you inspect, disable or clear the timeline cache.
+
 ## What's new in v0.4.0-beta1
 
 - **Offline timeline:** Read up to 20 recently cached home posts without Wi-Fi. The app shows when the cache was last refreshed. Posts are retained for up to seven days.

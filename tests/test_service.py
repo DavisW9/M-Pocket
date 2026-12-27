@@ -241,3 +241,32 @@ class OfflineCacheTests(unittest.TestCase):
         self.client.handle({'op':'server','server':'example.social'})
         self.assertFalse((self.client.directory/'timeline-cache.json').exists())
         self.assertEqual(self.client.token,'')
+
+class ProfileAndOfflineSettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.http=FakeHttp();self.client=s.Client(self.tmp.name,self.http);self.client.token='test-token'
+    def tearDown(self):self.tmp.cleanup()
+    def test_profile_counts_and_bounded_recent_posts(self):
+        account={'id':'12','acct':'alice','note':'<p>Hi</p>','followers_count':23,'following_count':8,'statuses_count':42}
+        self.http.responses=[(200,account),(200,[{'following':True}]),(200,[{'id':'50','account':{'id':'12','acct':'alice'},'content':'Hello'}])]
+        profile=self.client.handle({'op':'profile','target':'12'})
+        self.assertEqual((profile['followers_count'],profile['following_count'],profile['statuses_count']),(23,8,42))
+        result=self.client.handle({'op':'profile_posts','target':'12'})
+        self.assertEqual(result['posts'][0]['id'],'50');self.assertIn('/accounts/12/statuses?limit=20',self.http.calls[-1][0])
+        with self.assertRaises(s.Problem):self.client.handle({'op':'profile_posts','target':'../other'})
+    def test_missing_profile_counts_are_not_invented(self):
+        self.http.responses=[(200,{'id':'12','acct':'alice'}),(200,[{}])]
+        result=self.client.handle({'op':'profile','target':'12'});self.assertIsNone(result['followers_count'])
+    def test_offline_settings_disable_purges_and_stays_disabled(self):
+        self.http.responses=[(200,[{'id':'9','visibility':'private','account':{},'content':'test'}])]
+        self.client.handle({'op':'feed','home':True});self.assertEqual(self.client.handle({'op':'cache_info'})['count'],1)
+        self.client.handle({'op':'save_prefs','cache_enabled':False})
+        self.assertFalse((self.client.directory/'timeline-cache.json').exists());self.assertFalse(self.client.handle({'op':'cache_info'})['enabled'])
+        self.http.responses=[(200,[{'id':'10'}])];self.client.handle({'op':'feed','home':True})
+        self.assertFalse((self.client.directory/'timeline-cache.json').exists())
+        self.assertFalse(s.Client(self.tmp.name,self.http).prefs['cache_enabled'])
+    def test_clear_cache_only_clears_this_app_cache(self):
+        self.client.save('timeline-cache.json',{'identity':self.client.cache_identity(),'refreshed':time.time(),'posts':[{'id':'1'}]})
+        self.client.save('preferences.json',{'server':'mastodon.social'})
+        self.assertTrue(self.client.handle({'op':'clear_cache'})['cleared'])
+        self.assertTrue((self.client.directory/'preferences.json').exists());self.assertFalse((self.client.directory/'timeline-cache.json').exists())

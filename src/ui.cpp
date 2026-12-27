@@ -22,7 +22,8 @@ static lv_obj_t *menuKeys[6],*menuText[6],*menuValues[6],*symBadge;
 static lv_obj_t *timelineBar,*timelineTitle,*timelineTab,*postPanel,*avatar,*avatarLetter,*accountLabel,*postActions,*threadHint,*separator,*mediaCanvas;
 static uint8_t mediaPixels[320*138*2];
 static int mediaIndex=0,mediaCount=0,mediaWidth=0,mediaHeight=0,mediaZoom=256,mediaPanX=0,mediaPanY=0;
-static bool reduceAnimations=false, timelineOffline=false, focusMode=false;
+static bool reduceAnimations=false, timelineOffline=false, focusMode=false, cacheEnabled=true;
+static int cacheCount=0;static std::string cacheRefreshed;
 static std::string offlineRefreshed;
 static bool darkTheme=false,largeText=false,busy=false,home=false,endOfFeed=false,running=true;
 static int themeColor=5;
@@ -35,7 +36,8 @@ static const uint32_t themeDarkPanels[]={0x3a252b,0x3b2b20,0x38321b,0x23382a,0x2
 // This is only an authentication indicator. Access tokens stay in the helper process.
 static std::string token,server="mastodon.social",input,notice;
 struct Post {std::string title,body,id;int scroll=0;int replies=0,boosts=0,favourites=0;std::string target,acct,visibility="public",warning;bool revealed=false,boosted=false,favourited=false;int images=0;std::string accountID;bool bookmarked=false;};
-static std::vector<Post> posts,savedPosts,nestedPosts;
+static std::vector<Post> posts,savedPosts,nestedPosts,profileSourcePosts;
+static bool profilePostsView=false,profileSourceSearch=false;static int profileSourceIndex=0;static std::string profileSourceTitle;
 static bool nestedView=false,threadReturnNotifications=false;
 static int nestedIndex=0;
 static std::string nestedTitle;
@@ -44,10 +46,10 @@ static std::string viewTitle="Search";
 static std::string replyTarget,replyVisibility;
 static json listItems=json::array();
 static int listIndex=0,detailScroll=0;
-static std::string selectedAccount,editTarget,editText,editWarning;
+static std::string selectedAccount,profileDetail,editTarget,editText,editWarning;
 static bool following=false,followRequested=false,profileReturnPost=false;
 static int indexPost=0;
-enum Mode {Settings,Help,Browse,ServerChoice,Server,Token,TokenHelp,AuthFallback,QR,Compose,Confirm,Search,AccountSearch,AccountList,Profile,Notifications,QuickActions,PostMenu,EditText,EditWarning,EditConfirm,DeleteConfirm,ImageView,Offline};
+enum Mode {Settings,OfflineSettings,OfflineClearConfirm,Help,Browse,ServerChoice,Server,Token,TokenHelp,AuthFallback,QR,Compose,Confirm,Search,AccountSearch,AccountList,Profile,Notifications,QuickActions,PostMenu,EditText,EditWarning,EditConfirm,DeleteConfirm,ImageView,Offline};
 static Mode mode=Browse,offlineReturn=Browse;
 static bool symLocked=false,symHeld=false,symChord=false;
 static double symPressedAt=0;
@@ -190,6 +192,11 @@ static void draw() {
     }
     if(mode==Offline){lv_label_set_text(head,"CONNECTION LOST");lv_obj_set_style_text_font(body,&uiFont14,0);lv_label_set_text(body,"Connection lost\n\nError: NETWORK_UNAVAILABLE\nCheck Wi-Fi and try again.");lv_label_set_text(foot,"R Retry                      Esc Back");return;}
     if(mode==ImageView){visible(topbar,false);visible(brand,false);visible(brandMark,false);visible(head,false);lv_label_set_text(body,"");lv_label_set_text(foot,notice.empty()?"Z/C Image 1/2 Zoom A/D F/X Pan Esc":notice.c_str());return;}
+    if(mode==OfflineSettings||mode==OfflineClearConfirm){
+        lv_label_set_text(head,"OFFLINE CACHE");lv_obj_set_style_text_font(body,largeText?&uiFont16:&uiFont12,0);
+        std::string details=mode==OfflineClearConfirm?"Clear saved timeline?\nThis cannot be undone.":std::string("Cache: ")+(cacheEnabled?"On":"Off")+"\nSaved posts: "+std::to_string(cacheCount)+" / 20\nUpdated: "+(cacheRefreshed.empty()?"None":cacheRefreshed)+"\nExpires after 7 days";
+        lv_label_set_text(body,details.c_str());lv_label_set_text(foot,notice.empty()?(mode==OfflineClearConfirm?"Y Clear  N Cancel":"1 On/Off  2 Clear  Esc Back"):notice.c_str());return;
+    }
     if(mode==Settings || mode==ServerChoice) {
         const bool settings=mode==Settings;
         lv_label_set_text(head,settings?"SETTINGS":"SERVER");visible(choices,true);lv_label_set_text(body,"");
@@ -202,7 +209,7 @@ static void draw() {
             std::string value=settings?(i==0?(darkTheme?"Dark":"Light"):i==1?(largeText?"Large":"Normal"):i==2?server:i==3?"Shortcuts":i==4?(token.empty()?"Not signed in":"Saved login"):themeNames[themeColor]):"";
             lv_label_set_text(menuValues[i],value.c_str());
         }
-        std::string footer=settings?(std::string("7 Motion: ")+(reduceAnimations?"Reduced":"Full")+"  8 Focus: "+(focusMode?"On":"Off")):"1-3 Select  Esc Back";lv_label_set_text(foot,footer.c_str());return;
+        std::string footer=settings?(std::string("7 Motion: ")+(reduceAnimations?"Reduced":"Full")+"  8 Focus: "+(focusMode?"On":"Off")+"  9 Offline"):"1-3 Select  Esc Back";lv_label_set_text(foot,footer.c_str());return;
     }
     if(mode==Help) {
         lv_label_set_text(head,"KEYBOARD"); lv_obj_set_pos(body,12,37); lv_obj_set_height(body,106);lv_obj_set_style_text_font(body,&uiFont12,0);
@@ -232,7 +239,7 @@ static void draw() {
         const bool isProfile=mode==Profile;
         lv_label_set_text(head,isProfile?"PROFILE":mode==AccountList?"ACCOUNTS":"NOTIFICATIONS");
         std::string detail;
-        if(isProfile)detail=input;
+        if(isProfile)detail=profileDetail;
         else if(listItems.empty())detail="No results.";
         else {
             const auto &item=listItems.at(listIndex);
@@ -241,11 +248,11 @@ static void draw() {
         }
         lv_label_set_text(body,"");visible(feedViewport,true);
         lv_obj_set_pos(feedViewport,12,38);lv_obj_set_size(feedViewport,292,104);lv_obj_set_width(feedText,292);
-        lv_obj_set_style_text_font(feedText,&uiFont12,0);lv_label_set_text(feedText,detail.c_str());
+        lv_obj_set_style_text_font(feedText,largeText?&uiFont16:&uiFont12,0);lv_label_set_text(feedText,detail.c_str());
         lv_obj_update_layout(feedViewport);
         detailScroll=std::clamp(detailScroll,0,std::max(0,(int)lv_obj_get_height(feedText)-104));
         lv_obj_scroll_to_y(feedViewport,detailScroll,LV_ANIM_OFF);
-        const char *hint=isProfile?(followRequested?"F Cancel  A/X Scroll  Esc Back":following?"F Unfollow  A/X Scroll  Esc Back":"F Follow  A/X Scroll  Esc Back"):(mode==AccountList?"Z/C Select  F/X Scroll  Enter Open":"Z/C Select  F/X Scroll  Enter Open");
+        const char *hint=isProfile?(followRequested?"P Posts F Cancel A/X Scroll Esc":following?"P Posts F Unfollow A/X Scroll Esc":"P Posts F Follow A/X Scroll Esc"):(mode==AccountList?"Z/C Select  F/X Scroll  Enter Open":"Z/C Select  F/X Scroll  Enter Open");
         lv_label_set_text(foot,notice.empty()?hint:notice.c_str());return;
     }
     if(mode==QuickActions){lv_label_set_text(head,"POST ACTIONS");lv_obj_set_style_text_font(body,&uiFont12,0);lv_label_set_text(body,"1 Reply   2 Like   3 Boost\n4 Bookmark   5 View profile");lv_label_set_text(foot,notice.empty()?"1-5 Select   Esc Back":notice.c_str());return;}
@@ -385,6 +392,8 @@ static void receive(const json &value){
         else if(op=="publish")mode=Compose;
         else if(op=="search")mode=Search;
         else if(op=="account_search")mode=AccountSearch;
+        else if(op=="profile_posts")mode=Profile;
+        else if(op=="cache_info"||op=="clear_cache"||op=="save_prefs")mode=OfflineSettings;
         else if(op=="edit")mode=EditConfirm;
         else if(op=="delete")mode=DeleteConfirm;
         if(op=="thread")threadReturnNotifications=false;
@@ -393,10 +402,10 @@ static void receive(const json &value){
     }
     if(op=="prefs"){
         auto p=value.at("prefs");server=p.value("server",std::string("mastodon.social"));
-        darkTheme=p.value("dark",false);largeText=p.value("large",false);reduceAnimations=p.value("reduce_animations",false);focusMode=p.value("focus",false);themeColor=std::clamp(p.value("color",5),0,5);
+        darkTheme=p.value("dark",false);largeText=p.value("large",false);reduceAnimations=p.value("reduce_animations",false);focusMode=p.value("focus",false);cacheEnabled=p.value("cache_enabled",true);themeColor=std::clamp(p.value("color",5),0,5);
         if(value.value("authenticated",false)){token="signed-in";home=true;requestFeed();return;}
     }else if(op=="server"){
-        timelineOffline=false;server=value.at("server");token.clear();input.clear();posts.clear();savedPosts.clear();searchView=false;indexPost=0;endOfFeed=false;home=false;notice.clear();
+        timelineOffline=false;profilePostsView=false;profileSourcePosts.clear();profileDetail.clear();selectedAccount.clear();server=value.at("server");token.clear();input.clear();posts.clear();savedPosts.clear();searchView=false;indexPost=0;endOfFeed=false;home=false;notice.clear();
     }else if(op=="login"||op=="poll"){
         if(value.value("fallback",false)){mode=AuthFallback;notice=value.value("message",std::string("Use an access token."));nextPoll=0;}
         else if(value.value("authenticated",false)){token="signed-in";home=true;posts.clear();indexPost=0;endOfFeed=false;mode=Browse;nextPoll=0;notice.clear();requestFeed();return;}
@@ -407,7 +416,17 @@ static void receive(const json &value){
     }else if(op=="token"){
         token="signed-in";input.clear();home=true;mode=Browse;posts.clear();indexPost=0;endOfFeed=false;notice.clear();requestFeed();return;
     }else if(op=="logout"){
-        timelineOffline=false;token.clear();input.clear();posts.clear();savedPosts.clear();searchView=false;indexPost=0;home=false;endOfFeed=false;notice.clear();mode=Browse;
+        timelineOffline=false;profilePostsView=false;profileSourcePosts.clear();profileDetail.clear();selectedAccount.clear();token.clear();input.clear();posts.clear();savedPosts.clear();searchView=false;indexPost=0;home=false;endOfFeed=false;notice.clear();mode=Browse;
+    }else if(op=="cache_info"){
+        cacheEnabled=value.value("enabled",true);cacheCount=value.value("count",0);cacheRefreshed=value.value("refreshed",std::string());notice.clear();mode=OfflineSettings;
+    }else if(op=="clear_cache"){
+        cacheCount=0;cacheRefreshed.clear();if(timelineOffline){posts.clear();indexPost=0;timelineOffline=false;}notice="Cache cleared.";mode=OfflineSettings;
+    }else if(op=="save_prefs"){
+        cacheEnabled=!cacheEnabled;if(!cacheEnabled){cacheCount=0;cacheRefreshed.clear();if(timelineOffline){posts.clear();indexPost=0;timelineOffline=false;}}notice=cacheEnabled?"Offline cache on.":"Offline cache off.";mode=OfflineSettings;
+    }else if(op=="profile_posts"){
+        profileSourcePosts=posts;profileSourceIndex=indexPost;profileSourceSearch=searchView;profileSourceTitle=viewTitle;profilePostsView=true;posts.clear();indexPost=0;
+        for(const auto &p:value.at("posts")){Post item{};item.id=p.at("id");item.target=p.value("target",item.id);item.title=p.at("title");item.body=p.at("body");item.acct=p.value("acct",std::string());item.accountID=p.value("account_id",std::string());item.visibility=p.value("visibility",std::string("unknown"));item.warning=p.value("warning",std::string());item.images=std::clamp(p.value("images",0),0,16);item.replies=p.value("replies",0);item.boosts=p.value("boosts",0);item.favourites=p.value("favourites",0);item.boosted=p.value("boosted",false);item.favourited=p.value("favourited",false);item.bookmarked=p.value("bookmarked",false);posts.push_back(std::move(item));}
+        searchView=true;viewTitle="Profile posts";mode=Browse;notice.clear();
     }else if(op=="feed"||op=="search"||op=="thread"||op=="favourites"){
         if(op=="feed" && !pendingAppend){timelineOffline=value.value("offline",false);offlineRefreshed=value.value("refreshed",std::string());if(offlineRefreshed.size()>5)offlineRefreshed=offlineRefreshed.substr(5);}
         if(op=="search"||op=="thread"||op=="favourites"){if(op=="thread"&&searchView){nestedPosts=posts;nestedIndex=indexPost;nestedTitle=viewTitle;nestedView=true;}if(!searchView){savedPosts=posts;savedIndex=indexPost;}searchView=true;viewTitle=op=="thread"?"Thread":op=="favourites"?"Favorites":"Search";mode=Browse;input.clear();pendingAppend=false;}
@@ -438,7 +457,11 @@ static void receive(const json &value){
         listItems=value.value(op=="notifications"?"notifications":"accounts",json::array());listIndex=0;detailScroll=0;mode=op=="notifications"?Notifications:AccountList;notice.clear();
     }else if(op=="profile"){
         selectedAccount=value.value("account_id",std::string());detailScroll=0;following=value.value("following",false);followRequested=value.value("requested",false);
-        input=value.value("name",std::string())+"\n@"+value.value("acct",std::string())+"\n\n"+value.value("note",std::string());mode=Profile;notice.clear();
+        profileDetail=value.value("name",std::string())+"\n@"+value.value("acct",std::string());
+        if(value.contains("followers_count")&&value["followers_count"].is_number_integer())profileDetail+="\nFollowers: "+std::to_string(value["followers_count"].get<int>());
+        if(value.contains("following_count")&&value["following_count"].is_number_integer())profileDetail+="  Following: "+std::to_string(value["following_count"].get<int>());
+        if(value.contains("statuses_count")&&value["statuses_count"].is_number_integer())profileDetail+="\nPosts: "+std::to_string(value["statuses_count"].get<int>());
+        profileDetail+="\n\n"+value.value("note",std::string());mode=Profile;notice.clear();
     }else if(op=="follow"||op=="unfollow"){
         following=value.value("following",false);followRequested=value.value("requested",false);notice.clear();
     }else if(op=="post_owner"){
@@ -533,22 +556,25 @@ static void key(int k,const std::string &text="",bool repeat=false){
             if(!target.empty()){threadReturnNotifications=mode==Notifications;if(mode==AccountList)profileReturnPost=false;send({{"op",mode==AccountList?"profile":"thread"},{"target",target}});}else notice="No post for this notification.";
         }draw();return;
     }
-    if(mode==Profile){if(k==K_ESCAPE){mode=profileReturnPost?Browse:AccountList;profileReturnPost=false;input.clear();detailScroll=0;}else if(k=='a'||k==K_UP)detailScroll-=12;else if(k=='x'||k==K_DOWN)detailScroll+=12;else if(k=='f'&&!busy)send({{"op",following||followRequested?"unfollow":"follow"},{"target",selectedAccount}});draw();return;}
+    if(mode==Profile){if(k==K_ESCAPE){mode=profileReturnPost?Browse:AccountList;profileReturnPost=false;input.clear();detailScroll=0;}else if(k=='a'||k==K_UP)detailScroll-=12;else if(k=='x'||k==K_DOWN)detailScroll+=12;else if(k=='f'&&!busy)send({{"op",following||followRequested?"unfollow":"follow"},{"target",selectedAccount}});else if(k=='p'&&!busy)send({{"op","profile_posts"},{"target",selectedAccount}});draw();return;}
     if(mode==QuickActions){
         if(k==K_ESCAPE){mode=Browse;notice.clear();}
         else if(!busy&&!posts.empty()){
             if(k=='1'||k=='2'||k=='3'){mode=Browse;key(k=='1'?'p':k=='2'?'v':'b');return;}
             if(k=='4'){auto &post=posts[indexPost];if(timelineOffline)notice="Offline: reconnect to act.";else if(token.empty())notice="Sign in to bookmark.";else{send({{"op","bookmark"},{"target",post.target},{"undo",post.bookmarked}});mode=Browse;notice="Updating bookmark...";}}
-            if(k=='5'){auto id=posts[indexPost].accountID;if(id.empty())notice="Profile unavailable.";else{profileReturnPost=true;send({{"op","profile"},{"target",id}});mode=Browse;notice="Loading profile...";}}
+            if(k=='5'){if(profilePostsView){notice="Return to profile first.";draw();return;}auto id=posts[indexPost].accountID;if(id.empty())notice="Profile unavailable.";else{profileReturnPost=true;send({{"op","profile"},{"target",id}});mode=Browse;notice="Loading profile...";}}
         }draw();return;
     }
     if(mode==PostMenu){if(k==K_ESCAPE)mode=Browse;else if(k=='1'&&!busy){editTarget=posts[indexPost].target;send({{"op","edit_source"},{"target",editTarget}});}else if(k=='2'){editTarget=posts[indexPost].target;mode=DeleteConfirm;}draw();return;}
     if(mode==EditConfirm||mode==DeleteConfirm){if(k=='y'&&!busy){if(mode==EditConfirm)send({{"op","edit"},{"target",editTarget},{"text",editText},{"warning",editWarning}});else send({{"op","delete"},{"target",editTarget}});}else if(k=='n'||k==K_ESCAPE){mode=Browse;input.clear();}draw();return;}
     if(mode==Offline){if(k==K_ESCAPE){mode=offlineReturn;notice.clear();}else if(k=='r'){mode=offlineReturn;notice.clear();if(mode==Browse)requestFeed();}draw();return;}
+    if(mode==OfflineClearConfirm){if(k=='n'||k==K_ESCAPE){mode=OfflineSettings;notice.clear();}else if(k=='y'&&!busy){send({{"op","clear_cache"}});notice="Clearing...";}draw();return;}
+    if(mode==OfflineSettings){if(k==K_ESCAPE){mode=Settings;notice.clear();}else if(k=='1'&&!busy){send({{"op","save_prefs"},{"cache_enabled",!cacheEnabled}});notice="Saving...";}else if(k=='2'){mode=OfflineClearConfirm;notice.clear();}draw();return;}
     if(mode==Settings){
         if(k==K_ESCAPE||k=='o')mode=Browse;
         else if(k=='1'){darkTheme=!darkTheme;savePreferences();}
         else if(k=='6'){themeColor=(themeColor+1)%6;savePreferences();}
+        else if(k=='9'&&!busy){send({{"op","cache_info"}});notice="Loading offline settings...";}
         else if(k=='8'){focusMode=!focusMode;savePreferences();}
         else if(k=='7'){reduceAnimations=!reduceAnimations;if(reduceAnimations){effect=NoEffect;lv_image_set_scale(mediaCanvas,256);lv_obj_add_flag(effectCanvas,LV_OBJ_FLAG_HIDDEN);}savePreferences();}
         else if(k=='2'){largeText=!largeText;for(auto &p:posts)p.scroll=0;savePreferences();}
@@ -573,7 +599,7 @@ static void key(int k,const std::string &text="",bool repeat=false){
     if(timelineOffline && (k=='n'||k=='p'||k=='v'||k=='b'||k=='e')){notice="Offline: reconnect to act.";draw();return;}
     if(k=='o')mode=Settings;
     else if(k=='h')mode=Help;
-    else if(k==K_ESCAPE){if(threadReturnNotifications){threadReturnNotifications=false;if(nestedView){posts=std::move(nestedPosts);indexPost=std::min(nestedIndex,std::max(0,(int)posts.size()-1));viewTitle=nestedTitle;nestedView=false;}else if(searchView){posts=std::move(savedPosts);indexPost=std::min(savedIndex,std::max(0,(int)posts.size()-1));searchView=false;}mode=Notifications;notice.clear();}else if(nestedView){posts=std::move(nestedPosts);indexPost=std::min(nestedIndex,std::max(0,(int)posts.size()-1));viewTitle=nestedTitle;nestedView=false;notice.clear();}else if(searchView){posts=std::move(savedPosts);indexPost=std::min(savedIndex,std::max(0,(int)posts.size()-1));searchView=false;notice.clear();}else {notice="Hold Esc to exit.";}}
+    else if(k==K_ESCAPE){if(threadReturnNotifications){threadReturnNotifications=false;if(nestedView){posts=std::move(nestedPosts);indexPost=std::min(nestedIndex,std::max(0,(int)posts.size()-1));viewTitle=nestedTitle;nestedView=false;}else if(searchView){posts=std::move(savedPosts);indexPost=std::min(savedIndex,std::max(0,(int)posts.size()-1));searchView=false;}mode=Notifications;notice.clear();}else if(nestedView){posts=std::move(nestedPosts);indexPost=std::min(nestedIndex,std::max(0,(int)posts.size()-1));viewTitle=nestedTitle;nestedView=false;notice.clear();}else if(profilePostsView){posts=std::move(profileSourcePosts);indexPost=std::min(profileSourceIndex,std::max(0,(int)posts.size()-1));searchView=profileSourceSearch;viewTitle=profileSourceTitle;profilePostsView=false;mode=Profile;notice.clear();}else if(searchView){posts=std::move(savedPosts);indexPost=std::min(savedIndex,std::max(0,(int)posts.size()-1));searchView=false;notice.clear();}else {notice="Hold Esc to exit.";}}
     else if(k=='s' && !busy)mode=ServerChoice;
     else if(k=='a' && !busy)beginToken();
     else if(k=='l')beginLogin();

@@ -10,8 +10,8 @@ import struct
 import sys
 import tarfile
 
-VERSION='0.4.0~beta1'
-TEST_VERSION='0.4.0~beta1'
+VERSION='0.4.5~beta1'
+TEST_VERSION='0.4.0~beta1+test2'
 
 def archive(files):
     output=io.BytesIO()

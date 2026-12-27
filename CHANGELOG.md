@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.5-beta1
+
+- Show profile counts and recent posts.
+- Extend large text to profiles, account results and notifications.
+- Add controls to inspect, disable or clear the offline timeline cache.
+
 ## v0.4.0-beta1 — beta
 
 - Add bounded offline home timeline cache.

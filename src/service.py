@@ -256,7 +256,18 @@ class Client:
         if op=='save_prefs':
             color=command.get('color',self.prefs.get('color',5))
             if not isinstance(color,int) or isinstance(color,bool) or not 0<=color<=5:raise Problem('Invalid theme color.')
-            self.prefs.update(dark=bool(command.get('dark')),large=bool(command.get('large')),color=color,reduce_animations=bool(command.get('reduce_animations',self.prefs.get('reduce_animations',False))),focus=bool(command.get('focus',self.prefs.get('focus',False))),server=self.server);self.save('preferences.json',self.prefs);return {}
+            cache_enabled=command.get('cache_enabled',self.prefs.get('cache_enabled',True))
+            if not isinstance(cache_enabled,bool):raise Problem('Invalid offline setting.')
+            if not cache_enabled:self.clear_timeline_cache()
+            self.prefs.update(dark=bool(command.get('dark',self.prefs.get('dark',False))),large=bool(command.get('large',self.prefs.get('large',False))),color=color,reduce_animations=bool(command.get('reduce_animations',self.prefs.get('reduce_animations',False))),focus=bool(command.get('focus',self.prefs.get('focus',False))),cache_enabled=cache_enabled,server=self.server);self.save('preferences.json',self.prefs);return {}
+        if op=='cache_info':
+            self.prune_timeline_cache()
+            cache=self.load('timeline-cache.json',{})
+            owned=bool(self.token and cache.get('identity')==self.cache_identity())
+            posts=cache.get('posts',[]) if owned else []
+            stamp=cache.get('refreshed',0) if owned else 0
+            return {'enabled':self.prefs.get('cache_enabled',True),'count':min(len(posts),CACHE_MAX_POSTS) if isinstance(posts,list) else 0,'refreshed':time.strftime('%Y-%m-%d %H:%M',time.localtime(stamp)) if isinstance(stamp,(int,float)) and stamp>0 else ''}
+        if op=='clear_cache':self.clear_timeline_cache();return {'cleared':True}
         if op=='server':
             host=hostname(command.get('server',''));self.cancel();self.forget();self.server=host;self.retry_at=0;self.prefs['server']=host;self.save('preferences.json',self.prefs);return {'server':host}
         if op=='login':return self.login()
@@ -298,7 +309,7 @@ class Client:
             try:
                 _,data=self.mastodon('/api/v1/timelines/'+('home' if home else 'public')+'?'+urllib.parse.urlencode(query),token=self.token)
             except Problem as error:
-                if home and self.token and not command.get('max_id') and str(error)=='Connection failed. Check Wi-Fi and try again.':
+                if home and self.token and self.prefs.get('cache_enabled',True) and not command.get('max_id') and str(error)=='Connection failed. Check Wi-Fi and try again.':
                     self.prune_timeline_cache()
                     cached=self.load('timeline-cache.json',{})
                     stamp=cached.get('refreshed',0)
@@ -306,7 +317,7 @@ class Client:
                         return {'posts':cached['posts'][:CACHE_MAX_POSTS], 'offline':True, 'refreshed':time.strftime('%Y-%m-%d %H:%M',time.localtime(stamp))}
                 raise
             posts=posts_from(data)
-            if home and self.token and not command.get('max_id'):
+            if home and self.token and self.prefs.get('cache_enabled',True) and not command.get('max_id'):
                 try:self.save('timeline-cache.json',{'identity':self.cache_identity(),'refreshed':time.time(),'posts':posts[:CACHE_MAX_POSTS]})
                 except OSError:pass
             return {'posts':posts, 'offline':False}
@@ -353,10 +364,19 @@ class Client:
                 _,account=self.mastodon('/api/v1/accounts/'+target,token=self.token)
                 _,relations=self.mastodon('/api/v1/accounts/relationships?'+urllib.parse.urlencode({'id[]':target}),token=self.token)
                 if not isinstance(account,dict) or not isinstance(relations,list) or not relations or not isinstance(relations[0],dict):raise Problem('Invalid account response.')
-                return {'account_id':target,'name':str(account.get('display_name') or account.get('acct',''))[:200],'acct':str(account.get('acct',''))[:200],'note':PlainText.convert(account.get('note'))[:1000],'following':relations[0].get('following') is True,'requested':relations[0].get('requested') is True}
+                counts={}
+                for field in ('followers_count','following_count','statuses_count'):
+                    value=account.get(field);counts[field]=max(0,min(value,2147483647)) if isinstance(value,int) and not isinstance(value,bool) else None
+                return {'account_id':target,'name':str(account.get('display_name') or account.get('acct',''))[:200],'acct':str(account.get('acct',''))[:200],'note':PlainText.convert(account.get('note'))[:1000],'following':relations[0].get('following') is True,'requested':relations[0].get('requested') is True,**counts}
             _,relation=self.mastodon('/api/v1/accounts/'+target+'/'+op,method='POST',token=self.token)
             if not isinstance(relation,dict):raise Problem('Invalid follow response.')
             return {'following':relation.get('following') is True,'requested':relation.get('requested') is True}
+        if op=='profile_posts':
+            if not self.token:raise Problem('Sign in to view profile posts.')
+            target=command.get('target','')
+            if not isinstance(target,str) or not re.fullmatch(r'[0-9]{1,40}',target):raise Problem('Invalid account ID.')
+            _,data=self.mastodon('/api/v1/accounts/'+target+'/statuses?limit=20',token=self.token)
+            return {'posts':posts_from(data)}
         if op in ('post_owner','edit_source','edit','delete'):
             if not self.token:raise Problem('Sign in to manage posts.')
             target=command.get('target','')

@@ -87,8 +87,8 @@ int main(int argc,char **argv){
     key(K_ESCAPE);assert(viewTitle=="Favorites"&&posts[0].id=="80");key(K_ESCAPE);assert(!searchView&&posts[0].id=="90");
     key('u');assert(mode==AccountSearch);key('a',"alice");key(K_ENTER);assert(pendingOp=="account_search");
     response({{"accounts",json::array({{{"id","12"},{"name","Alice"},{"acct","alice"},{"note","Hello"}}})}});assert(mode==AccountList);
-    key(K_ENTER);assert(pendingOp=="profile");response({{"account_id","12"},{"name","Alice"},{"acct","alice"},{"note","Hello"},{"following",false}});assert(mode==Profile);
-    input="Alice\n"+std::string(600,'a');detailScroll=0;draw();key('x');assert(detailScroll>0);key('a');assert(detailScroll==0);
+    key(K_ENTER);assert(pendingOp=="profile");response({{"account_id","12"},{"name","Alice"},{"acct","alice"},{"note","Hello"},{"following",false},{"followers_count",23},{"following_count",8},{"statuses_count",42}});assert(mode==Profile&&profileDetail.find("Followers: 23")!=std::string::npos&&profileDetail.find("Posts: 42")!=std::string::npos);
+    profileDetail="Alice\n"+std::string(600,'a');detailScroll=0;draw();key('x');assert(detailScroll>0);key('a');assert(detailScroll==0);
     key('f');assert(pendingOp=="follow");response({{"following",true}});assert(following);key(K_ESCAPE);key(K_ESCAPE);assert(mode==Browse);
     key('j');assert(pendingOp=="notifications");response({{"notifications",json::array({{{"account","alice"},{"type","mention"},{"body","Hello"},{"target","90"}}})}});assert(mode==Notifications);key(K_ESCAPE);
     key('e');assert(pendingOp=="post_owner");response({{"owner",true}});assert(mode==PostMenu);key('1');assert(pendingOp=="edit_source");response({{"text","hello"},{"warning","cw"}});assert(mode==EditText);key(K_ENTER);assert(mode==EditWarning);key(K_ENTER);assert(mode==EditConfirm);key('n');assert(mode==Browse);
@@ -118,5 +118,19 @@ int main(int argc,char **argv){
     mode=ImageView;mediaWidth=320;mediaHeight=138;mediaZoom=256;mediaPanX=mediaPanY=0;busy=false;
     lv_canvas_set_buffer(mediaCanvas,mediaPixels,320,138,LV_COLOR_FORMAT_RGB565);lv_image_set_pivot(mediaCanvas,160,69);draw();
     key('2');assert(mediaZoom==384);capture("image-zoom");key('d');assert(mediaPanX==-20);key('1');assert(mediaZoom==256&&mediaPanX==0);key(K_ESCAPE);assert(mode==Browse);
+    // Profile posts return to the same profile, then the original timeline.
+    token="signed-in";home=true;mode=Profile;searchView=false;profilePostsView=false;busy=false;largeText=true;
+    selectedAccount="12";profileReturnPost=true;profileDetail="Alice\n@alice\nFollowers: 23";
+    posts={{"Original","Long post","500",0}};posts[0].scroll=8;indexPost=0;draw();
+    assert(lv_obj_get_style_text_font(feedText,LV_PART_MAIN)==&uiFont16);capture("profile-accessible");
+    key('p');assert(pendingOp=="profile_posts");response({{"posts",json::array({{{"id","45"},{"target","45"},{"title","Alice"},{"body","Hello"}}})}});
+    assert(profilePostsView&&viewTitle=="Profile posts"&&posts[0].id=="45");key(K_ESCAPE);
+    assert(mode==Profile&&!profilePostsView&&posts[0].id=="500"&&profileDetail.find("Followers: 23")!=std::string::npos);
+    // Offline management confirms deletion and preserves preferences.
+    mode=Settings;busy=false;notice.clear();draw();capture("settings-offline-hint");key('9');assert(pendingOp=="cache_info");
+    response({{"enabled",true},{"count",2},{"refreshed","2026-12-22 10:00"}});assert(mode==OfflineSettings&&cacheCount==2);capture("offline-settings");
+    key('2');assert(mode==OfflineClearConfirm);outgoing.clear();key('n');assert(mode==OfflineSettings&&outgoing.empty());
+    key('2');key('y');assert(pendingOp=="clear_cache");response({{"cleared",true}});assert(mode==OfflineSettings&&cacheCount==0);
+    key('1');assert(pendingOp=="save_prefs");response(json::object());assert(!cacheEnabled);key(K_ESCAPE);assert(mode==Settings);
     lv_deinit();puts("UI tests passed: settings, scroll bounds, paging, refresh, QR fallback, masking, compose cancel, sign-out.");
 }
