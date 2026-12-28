@@ -84,7 +84,7 @@ cmake -S . -B build-arm64 \
   -DPOCKET_TEST_BUILD=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build-arm64 -j 4
 DESTDIR="$PWD/stage" cmake --install build-arm64
-python3 packaging/build_deb.py stage 'm-pocket_0.4.5~beta1_arm64.deb'
+python3 packaging/build_deb.py stage 'm-pocket_0.4.5~beta2_arm64.deb'
 ```
 
 For host tests (including image tests, which require Pillow):
