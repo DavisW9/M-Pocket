@@ -41,6 +41,16 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(os.stat(self.client.directory/'session.json').st_mode&0o777,0o600)
         self.assertEqual(s.Client(self.tmp.name,self.http).token,'ACCESS')
         self.assertNotIn('ACCESS',(self.client.directory/'registrations.json').read_text())
+    def test_bookmark_scope_is_registered_and_explicitly_requested(self):
+        self.login()
+        registration=[kwargs for url,kwargs in self.http.calls if url.endswith('/api/v1/apps')]
+        self.assertEqual(len(registration),1)
+        self.assertIn('write:bookmarks',registration[0]['form']['scopes'].split())
+        pairing=[kwargs for url,kwargs in self.http.calls if url.endswith('/sessions')]
+        self.assertEqual(len(pairing),1)
+        self.assertIs(pairing[0]['payload'].get('bookmarks'),True)
+        self.assertNotIn('client_secret',pairing[0]['payload'])
+
     def test_callback_wrong_state_never_exchanges(self):
         self.login();self.http.responses=[(200,{'state':'wrong','code':'bad'}),(200,{'ok':True})]
         with self.assertRaises(s.Problem):self.client.poll()
@@ -77,6 +87,13 @@ class ServiceTests(unittest.TestCase):
         for host in ['https://mastodon.social','mastodon.social/','mastodon.social:443','user@mastodon.social','localhost','127.0.0.1']:
             with self.assertRaises(s.Problem):self.client.handle({'op':'server','server':host})
         self.assertEqual(self.client.server,'mastodon.social');self.assertEqual(self.client.token,'private')
+    def test_reselecting_current_server_preserves_login_and_offline_cache(self):
+        self.client.remember('private')
+        self.client.save('timeline-cache.json',{'identity':self.client.cache_identity(),'refreshed':time.time(),'posts':[{'id':'1'}]})
+        self.assertEqual(self.client.handle({'op':'server','server':'MASTODON.SOCIAL'}),{'server':'mastodon.social','unchanged':True})
+        self.assertEqual(self.client.token,'private')
+        self.assertEqual(self.client.load('session.json',{}).get('token'),'private')
+        self.assertEqual(self.client.load('timeline-cache.json',{}).get('posts'),[{'id':'1'}])
     def test_feed_pagination_and_html(self):
         self.client.token='private';self.http.responses=[(200,[{'id':'100','account':{'acct':'test','display_name':'Tester'},'content':'<p>Hello &amp; café</p><p>Next</p>','replies_count':2,'reblogs_count':3,'favourites_count':4}])]
         result=self.client.handle({'op':'feed','home':True,'max_id':'101'})
@@ -98,6 +115,29 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(s.Problem):self.client.handle({'op':'image','target':'../x','index':0})
         post=s.posts_from([{'id':'123','account':{},'media_attachments':[{'type':'image'}]}])[0]
         self.assertEqual(post['images'],1);self.assertIn('M View image',post['body'])
+    def test_image_orientation_size_limit_and_png_compatibility(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('Pillow required for image decoding')
+        self.client.token='private'
+        def render(data):
+            self.http.image=lambda url:data
+            self.http.responses=[(200,{'media_attachments':[{'type':'image','url':'https://cdn.example/image'}]})]
+            return self.client.handle({'op':'image','target':'123','index':0})
+        for orientation in (1,6,8):
+            image=Image.new('RGB',(1200,600),'red');exif=Image.Exif();exif[274]=orientation
+            encoded=io.BytesIO();image.save(encoded,format='JPEG',exif=exif)
+            result=render(encoded.getvalue());w,h=result['width'],result['height']
+            self.assertLessEqual(w,320);self.assertLessEqual(h,138)
+            self.assertEqual(len(base64.b64decode(result['pixels'])),w*h*2)
+            if orientation==1:self.assertGreater(w,h)
+            else:self.assertGreater(h,w)
+        encoded=io.BytesIO();Image.new('RGB',(100,50),'blue').save(encoded,format='PNG')
+        result=render(encoded.getvalue());self.assertEqual((result['width'],result['height']),(100,50))
+        encoded=io.BytesIO();Image.new('RGB',(4001,4000)).save(encoded,format='JPEG')
+        with self.assertRaises(s.Problem):render(encoded.getvalue())
+
     def test_compose_constraints_and_direct_post(self):
         with self.assertRaises(s.Problem):self.client.handle({'op':'publish','text':'test'})
         self.client.token='private'

@@ -23,7 +23,7 @@ import urllib.request
 from email.utils import parsedate_to_datetime
 
 RELAY = 'https://pocket-mastodon-callback.davforge.workers.dev'
-SCOPES = 'read:statuses read:search read:favourites read:notifications read:accounts read:follows write:statuses write:favourites write:follows'
+SCOPES = 'read:statuses read:search read:favourites read:notifications read:accounts read:follows write:statuses write:favourites write:follows write:bookmarks'
 MAX_RESPONSE = 2 * 1024 * 1024
 CACHE_MAX_AGE = 7 * 24 * 60 * 60
 CACHE_MAX_POSTS = 20
@@ -213,7 +213,7 @@ class Client:
             registry[key]={k:registration[k] for k in ('client_id','client_secret')};self.save('registrations.json',registry)
         verifier=secrets.token_hex(32);state=secrets.token_hex(32)
         challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-        try:status,pairing=self.http.request(RELAY+'/sessions',method='POST',payload={'state':state,'server':self.server,'client_id':registration['client_id'],'challenge':challenge,'search':True,'favourites':True,'v03':True})
+        try:status,pairing=self.http.request(RELAY+'/sessions',method='POST',payload={'state':state,'server':self.server,'client_id':registration['client_id'],'challenge':challenge,'search':True,'favourites':True,'v03':True,'bookmarks':True})
         except Problem: return {'fallback':True,'message':'QR service unavailable. Use an access token.'}
         if status!=201 or not isinstance(pairing,dict) or not isinstance(pairing.get('poll_secret'),str):return {'fallback':True,'message':'QR service unavailable. Use an access token.'}
         self.auth={**registration,'verifier':verifier,'state':state,'poll_secret':pairing['poll_secret'],'expires':time.monotonic()+600}
@@ -269,7 +269,9 @@ class Client:
             return {'enabled':self.prefs.get('cache_enabled',True),'count':min(len(posts),CACHE_MAX_POSTS) if isinstance(posts,list) else 0,'refreshed':time.strftime('%Y-%m-%d %H:%M',time.localtime(stamp)) if isinstance(stamp,(int,float)) and stamp>0 else ''}
         if op=='clear_cache':self.clear_timeline_cache();return {'cleared':True}
         if op=='server':
-            host=hostname(command.get('server',''));self.cancel();self.forget();self.server=host;self.retry_at=0;self.prefs['server']=host;self.save('preferences.json',self.prefs);return {'server':host}
+            host=hostname(command.get('server',''))
+            if host==self.server:return {'server':host,'unchanged':True}
+            self.cancel();self.forget();self.server=host;self.retry_at=0;self.prefs['server']=host;self.save('preferences.json',self.prefs);return {'server':host}
         if op=='login':return self.login()
         if op=='poll':return self.poll()
         if op=='cancel':self.cancel();return {}
@@ -289,6 +291,10 @@ class Client:
                 Image.MAX_IMAGE_PIXELS=16000000
                 with Image.open(io.BytesIO(self.http.image(url))) as im:
                     if im.width*im.height>16000000:raise Problem('Image is too large.')
+                    # JPEG can decode at reduced resolution. A square bound keeps
+                    # enough detail for both normal and EXIF-rotated images;
+                    # formats without draft support retain their normal decoding.
+                    if im.format=='JPEG':im.draft('RGB',(320,320))
                     im=ImageOps.exif_transpose(im);im.thumbnail((320,138));im=im.convert('RGB')
                     rgb=bytearray()
                     samples=iter(im.tobytes())

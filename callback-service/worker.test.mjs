@@ -68,3 +68,26 @@ test('search permission is opt-in and composes with existing scopes',async()=>{
  assert.equal(new URL(redirect.headers.get('Location')).searchParams.get('scope'),'read:statuses write:statuses read:search');
  const invalid=environment();assert.equal((await worker.fetch(request('/sessions','POST',{...payload,search:'yes'}),invalid)).status,400);
 });
+test('v03 requests additional scopes only when enabled',async()=>{
+ const env=environment();
+ assert.equal((await worker.fetch(request('/sessions','POST',{...payload,search:true,favourites:true,v03:true}),env)).status,201);
+ const redirect=await worker.fetch(request('/s/'+state+'/authorize'),env);
+ const scopes=new URL(redirect.headers.get('Location')).searchParams.get('scope').split(' ');
+ for(const scope of ['read:statuses','write:statuses','read:search','read:favourites','write:favourites','read:notifications','read:accounts','read:follows','write:follows'])assert.ok(scopes.includes(scope));
+ const invalid=environment();assert.equal((await worker.fetch(request('/sessions','POST',{...payload,v03:'yes'}),invalid)).status,400);
+});
+
+
+test('bookmark permission is opt-in and older pairing requests remain compatible',async()=>{
+ for(const bookmarks of [undefined,false,true]) {
+  const env=environment();
+  const res=await worker.fetch(request('/sessions','POST',{...payload,search:true,favourites:true,v03:true,bookmarks}),env);
+  assert.equal(res.status,201);
+  const redirect=await worker.fetch(request('/s/'+state+'/authorize'),env);
+  const expected='read:statuses write:statuses write:favourites read:search read:favourites read:notifications read:accounts read:follows write:follows'+(bookmarks===true?' write:bookmarks':'');
+  assert.equal(new URL(redirect.headers.get('Location')).searchParams.get('scope'),expected);
+ }
+ for(const invalid of ['yes',1,null]) {
+  assert.equal((await worker.fetch(request('/sessions','POST',{...payload,bookmarks:invalid}),environment())).status,400);
+ }
+});

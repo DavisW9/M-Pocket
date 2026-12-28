@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.5-beta2
+
+- Add monochrome glyphs for many common emoji.
+- Prevent long account names from overlapping posts.
+- Fix account, offline timeline, Unicode typing, feed retry and QR polling issues.
+- Improve long-post review, shortcut hints and JPEG memory use.
+- Prepare an opt-in bookmark permission for the callback; deployment and reauthorization are separate.
+
 ## v0.4.5-beta1
 
 - Show profile counts and recent posts.

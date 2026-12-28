@@ -2,7 +2,16 @@
 
 An open-source Mastodon client for the **M5Stack Cardputer Zero**. Read your timeline, post, reply, boost, and browse the fediverse from its 320 × 170 screen.
 
-**Current beta: [v0.4.5-beta1](https://github.com/DavisW9/M-Pocket/releases/tag/v0.4.5-beta1)** · [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) · [Report a bug](https://github.com/DavisW9/M-Pocket/issues)
+**Current beta: [v0.4.5-beta2](https://github.com/DavisW9/M-Pocket/releases/tag/v0.4.5-beta2)** · [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) · [Report a bug](https://github.com/DavisW9/M-Pocket/issues)
+
+## What's new in v0.4.5-beta2
+
+- Render many common emoji in monochrome and keep long account names from overlapping posts.
+- Improve Unicode typing, long-post review, cached timeline behavior and feed paging.
+- Preserve sign-in when reselecting the current server and clear old account views when signing out or switching accounts.
+- Reduce JPEG memory use and improve keyboard shortcut hints.
+
+QR bookmark permission requires a separately deployed callback update and a new sign-in.
 
 ## What's new in v0.4.5-beta1
 
@@ -23,10 +32,10 @@ M-Pocket also supports saved login, post and account search, notifications, favo
 
 This package is for **Cardputer Zero running Linux ARM64**. It is not firmware for the original ESP32 Cardputer or Cardputer ADV.
 
-Download the [v0.4.5-beta1 ARM64 package](https://github.com/DavisW9/M-Pocket/releases/download/v0.4.5-beta1/m-pocket_0.4.5.beta1_arm64.deb), or run this on your Cardputer:
+Download the [v0.4.5-beta2 ARM64 package](https://github.com/DavisW9/M-Pocket/releases/download/v0.4.5-beta2/m-pocket_0.4.5.beta2_arm64.deb), or run this on your Cardputer:
 
 ```sh
-wget -qO /tmp/m-pocket.deb https://github.com/DavisW9/M-Pocket/releases/download/v0.4.5-beta1/m-pocket_0.4.5.beta1_arm64.deb && sudo apt install -y /tmp/m-pocket.deb
+wget -qO /tmp/m-pocket.deb https://github.com/DavisW9/M-Pocket/releases/download/v0.4.5-beta2/m-pocket_0.4.5.beta2_arm64.deb && sudo apt install -y /tmp/m-pocket.deb
 ```
 
 Open **M-Pocket** from the launcher. If it doesn't appear immediately, reopen the launcher. The [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) may offer a different version.

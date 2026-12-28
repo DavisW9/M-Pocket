@@ -5,6 +5,7 @@
 #include <chrono>
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -15,14 +16,14 @@
 #include <unistd.h>
 #include <sys/wait.h>
 using json=nlohmann::json;
-extern "C" {extern const lv_font_t mpocket_unicode_12,mpocket_unicode_14,mpocket_unicode_16;}
-static lv_font_t uiFont12,uiFont14,uiFont16;
+extern "C" {extern const lv_font_t mpocket_unicode_12,mpocket_unicode_14,mpocket_unicode_16,mpocket_emoji_12,mpocket_emoji_14,mpocket_emoji_16;}
+static lv_font_t uiFont12,uiFont14,uiFont16,unicodeFont12,unicodeFont14,unicodeFont16;
 static lv_obj_t *feedViewport,*feedText,*progress,*head,*body,*foot,*qr,*topbar,*card,*meta,*brand,*brandMark,*keybar,*choices;
 static lv_obj_t *menuKeys[6],*menuText[6],*menuValues[6],*symBadge;
 static lv_obj_t *timelineBar,*timelineTitle,*timelineTab,*postPanel,*avatar,*avatarLetter,*accountLabel,*postActions,*threadHint,*separator,*mediaCanvas;
 static uint8_t mediaPixels[320*138*2];
 static int mediaIndex=0,mediaCount=0,mediaWidth=0,mediaHeight=0,mediaZoom=256,mediaPanX=0,mediaPanY=0;
-static bool reduceAnimations=false, timelineOffline=false, focusMode=false, cacheEnabled=true;
+static bool reduceAnimations=false, timelineOffline=false, focusMode=false, cacheEnabled=true, offlineCanRetry=false, offlineRetryAppend=false;
 static int cacheCount=0;static std::string cacheRefreshed;
 static std::string offlineRefreshed;
 static bool darkTheme=false,largeText=false,busy=false,home=false,endOfFeed=false,running=true;
@@ -179,7 +180,7 @@ static void draw() {
     visible(card,false); visible(choices,false); visible(meta,false);
     bool timeline=mode==Browse && !posts.empty();
     for(auto *o:{timelineBar,timelineTitle,timelineTab,postPanel,avatar,avatarLetter,accountLabel,postActions,threadHint,separator})visible(o,timeline);
-    if(timeline){visible(topbar,false);visible(brand,false);visible(brandMark,false);visible(head,false);if(focusMode){for(auto *o:{avatar,avatarLetter,postActions,threadHint,separator})visible(o,false);lv_obj_set_pos(feedViewport,12,44);lv_obj_set_size(feedViewport,296,94);lv_obj_set_width(feedText,296);}}else visible(head,!isQR);
+    if(timeline){visible(topbar,false);visible(brand,false);visible(brandMark,false);visible(head,false);if(focusMode){for(auto *o:{avatar,avatarLetter,postActions,threadHint,separator})visible(o,false);const int top=33+lv_font_get_line_height(&uiFont12)+3;lv_obj_set_pos(feedViewport,12,top);lv_obj_set_size(feedViewport,296,138-top);lv_obj_set_width(feedText,296);}}else visible(head,!isQR);
     lv_obj_set_pos(body,12,43); lv_obj_set_size(body,296,95); lv_obj_set_style_text_font(body,largeText?&uiFont16:&uiFont14,0);
     lv_label_set_text(brand,"pocket");
     if(isQR) {
@@ -187,10 +188,10 @@ static void draw() {
         lv_obj_set_pos(body,172,10); lv_obj_set_size(body,140,150); lv_obj_set_style_text_font(body,&uiFont12,0);
         std::string qrServer=server;
         if(qrServer.size()>18) qrServer=qrServer.substr(0,15)+"...";
-        const std::string qrInstructions=qrServer+"\n\nScan with phone.\nApprove access.\n\nSign-in finishes\nautomatically.\n\nA  Access token\nEsc  Cancel";
+        const std::string qrInstructions=qrServer+"\n\nScan with phone.\nApprove access.\n\nSign-in finishes\nautomatically."+(busy?"\n\nWaiting for server...":"\n\nA  Access token\nEsc  Cancel");
         lv_label_set_text(body,qrInstructions.c_str()); return;
     }
-    if(mode==Offline){lv_label_set_text(head,"CONNECTION LOST");lv_obj_set_style_text_font(body,&uiFont14,0);lv_label_set_text(body,"Connection lost\n\nError: NETWORK_UNAVAILABLE\nCheck Wi-Fi and try again.");lv_label_set_text(foot,"R Retry                      Esc Back");return;}
+    if(mode==Offline){lv_label_set_text(head,"CONNECTION LOST");lv_obj_set_style_text_font(body,&uiFont14,0);lv_label_set_text(body,"Connection lost\n\nError: NETWORK_UNAVAILABLE\nCheck Wi-Fi and try again.");lv_label_set_text(foot,offlineCanRetry?"R Retry                      Esc Back":"Esc Back");return;}
     if(mode==ImageView){visible(topbar,false);visible(brand,false);visible(brandMark,false);visible(head,false);lv_label_set_text(body,"");lv_label_set_text(foot,notice.empty()?"Z/C Image 1/2 Zoom A/D F/X Pan Esc":notice.c_str());return;}
     if(mode==OfflineSettings||mode==OfflineClearConfirm){
         lv_label_set_text(head,"OFFLINE CACHE");lv_obj_set_style_text_font(body,largeText?&uiFont16:&uiFont12,0);
@@ -209,11 +210,11 @@ static void draw() {
             std::string value=settings?(i==0?(darkTheme?"Dark":"Light"):i==1?(largeText?"Large":"Normal"):i==2?server:i==3?"Shortcuts":i==4?(token.empty()?"Not signed in":"Saved login"):themeNames[themeColor]):"";
             lv_label_set_text(menuValues[i],value.c_str());
         }
-        std::string footer=settings?(std::string("7 Motion: ")+(reduceAnimations?"Reduced":"Full")+"  8 Focus: "+(focusMode?"On":"Off")+"  9 Offline"):"1-3 Select  Esc Back";lv_label_set_text(foot,footer.c_str());return;
+        std::string footer=settings?(std::string("7 ")+(reduceAnimations?"Reduced":"Full")+"  8 Focus "+(focusMode?"On":"Off")+"  9 Cache"):"1-3 Select  Esc Back";lv_label_set_text(foot,footer.c_str());return;
     }
     if(mode==Help) {
         lv_label_set_text(head,"KEYBOARD"); lv_obj_set_pos(body,12,37); lv_obj_set_height(body,106);lv_obj_set_style_text_font(body,&uiFont12,0);
-        lv_label_set_text(body,"Z/C Posts  F/X Scroll  W Reveal CW\nB Boost  P Reply  V Like  M Image\nI Thread  Q Search  G Favorites\nJ Notices  U Accounts  E Edit/Delete\nN Write  S Server  L Sign in"); lv_label_set_text(foot,"A  Manual access token                Esc  Back"); return;
+        lv_label_set_text(body,"Z/C Posts  F/X Scroll  W Reveal CW\nB Boost  P Reply  V Like  M Image\nI Thread  Q Search  G Favorites\nJ Notices  U Accounts  E Edit/Delete\nN Write  K Actions  S Server  L Sign in"); lv_label_set_text(foot,"A  Manual access token                Esc  Back"); return;
     }
 
     if(mode==Server) { lv_label_set_text(head,"SERVER"); lv_label_set_text(body,("Your server address\n\n"+input+"_").c_str()); lv_label_set_text(foot,"Enter  Save                         Esc  Back"); return; }
@@ -258,7 +259,8 @@ static void draw() {
     if(mode==QuickActions){lv_label_set_text(head,"POST ACTIONS");lv_obj_set_style_text_font(body,&uiFont12,0);lv_label_set_text(body,"1 Reply   2 Like   3 Boost\n4 Bookmark   5 View profile");lv_label_set_text(foot,notice.empty()?"1-5 Select   Esc Back":notice.c_str());return;}
     if(mode==PostMenu){lv_label_set_text(head,"POST ACTIONS");lv_label_set_text(body,"1  Edit your post\n2  Delete your post\n\nOnly your own posts can be changed.");lv_label_set_text(foot,notice.empty()?"1/2 Select  Esc Back":notice.c_str());return;}
     if(mode==EditText||mode==EditWarning){lv_label_set_text(head,mode==EditText?"EDIT POST":"CONTENT WARNING");lv_obj_set_style_text_font(body,&uiFont12,0);lv_label_set_text(body,input.empty()?"Type text (optional for warning)":input.c_str());lv_label_set_text(foot,mode==EditText?"Enter Next  Esc Cancel":"Enter Review  Esc Cancel");return;}
-    if(mode==EditConfirm||mode==DeleteConfirm){lv_label_set_text(head,mode==EditConfirm?"SAVE CHANGES?":"DELETE POST?");lv_obj_set_style_text_font(body,&uiFont12,0);lv_label_set_text(body,mode==EditConfirm?(editText+"\n\nCW: "+editWarning).c_str():"Delete this post? This cannot be undone.");lv_label_set_text(foot,notice.empty()?"Y Confirm  N Cancel":notice.c_str());return;}
+    if(mode==Confirm||mode==EditConfirm){lv_label_set_text(head,mode==Confirm?"READY TO POST?":"SAVE CHANGES?");lv_label_set_text(body,"");visible(feedViewport,true);lv_obj_set_pos(feedViewport,12,38);lv_obj_set_size(feedViewport,292,104);lv_obj_set_width(feedText,292);lv_obj_set_style_text_font(feedText,largeText?&uiFont16:&uiFont12,0);std::string review=mode==Confirm?input:editText+"\n\nCW: "+editWarning;lv_label_set_text(feedText,review.c_str());lv_obj_update_layout(feedViewport);detailScroll=std::clamp(detailScroll,0,std::max(0,(int)lv_obj_get_height(feedText)-104));lv_obj_scroll_to_y(feedViewport,detailScroll,LV_ANIM_OFF);lv_label_set_text(foot,notice.empty()?"F/X Scroll  Y Confirm  N Cancel":notice.c_str());return;}
+    if(mode==DeleteConfirm){lv_label_set_text(head,mode==EditConfirm?"SAVE CHANGES?":"DELETE POST?");lv_obj_set_style_text_font(body,&uiFont12,0);lv_label_set_text(body,mode==EditConfirm?(editText+"\n\nCW: "+editWarning).c_str():"Delete this post? This cannot be undone.");lv_label_set_text(foot,notice.empty()?"Y Confirm  N Cancel":notice.c_str());return;}
     if(mode==Compose || mode==Confirm) { lv_label_set_text(head,mode==Confirm?"READY TO POST?":replyTarget.empty()?"WRITE / PUBLIC":"WRITE / REPLY"); lv_label_set_text(body,input.empty()?"What's happening?":input.c_str()); lv_label_set_text(foot,mode==Confirm?"Y  Publish                          N  Cancel":(!notice.empty()?notice.c_str():"Enter  Review                       Esc  Cancel")); return; }
     std::string h=home?"HOME":"LOCAL"; if(!posts.empty()) h+="  "+std::to_string(indexPost+1)+"/"+std::to_string(posts.size());
     lv_label_set_text(head,h.c_str());
@@ -308,16 +310,19 @@ static void draw() {
             visible(progress,true);
             int thumb=std::max(8,viewport*viewport/height);
             lv_obj_set_height(progress,thumb);
-            lv_obj_set_y(progress,(focusMode?44:55)+(viewport-thumb)*post.scroll/maximum);
+            lv_obj_set_y(progress,lv_obj_get_y(feedViewport)+(viewport-thumb)*post.scroll/maximum);
         }
     } else lv_label_set_text(body,searchView?"No matching posts.\n\nEsc to return to your feed.":home?"No posts yet.\n\nFollow a few accounts,\nthen refresh with R.":"No local posts.\n\nR to try again.");
     std::string hint=busy?"Loading...":!notice.empty()?notice:(!posts.empty()&&posts[indexPost].images>0?"M Img Z/C F/X K Menu":"Z/C Post F/X K Menu");
     lv_label_set_text(foot,hint.c_str());
 }
 static void ui_init() {
-    uiFont12=lv_font_montserrat_12;uiFont12.fallback=&mpocket_unicode_12;
-    uiFont14=lv_font_montserrat_14;uiFont14.fallback=&mpocket_unicode_14;
-    uiFont16=lv_font_montserrat_16;uiFont16.fallback=&mpocket_unicode_16;
+    unicodeFont12=mpocket_unicode_12;unicodeFont12.fallback=&mpocket_emoji_12;
+    unicodeFont14=mpocket_unicode_14;unicodeFont14.fallback=&mpocket_emoji_14;
+    unicodeFont16=mpocket_unicode_16;unicodeFont16.fallback=&mpocket_emoji_16;
+    uiFont12=lv_font_montserrat_12;uiFont12.fallback=&unicodeFont12;
+    uiFont14=lv_font_montserrat_14;uiFont14.fallback=&unicodeFont14;
+    uiFont16=lv_font_montserrat_16;uiFont16.fallback=&unicodeFont16;
     lv_obj_t *screen=lv_screen_active(); lv_obj_set_style_bg_color(screen,lv_color_hex(0xf2efdf),0);
     auto panel=[&](int x,int y,int w,int h,uint32_t color){auto *o=lv_obj_create(screen);lv_obj_remove_style_all(o);lv_obj_set_pos(o,x,y);lv_obj_set_size(o,w,h);lv_obj_set_style_bg_color(o,lv_color_hex(color),0);lv_obj_set_style_bg_opa(o,LV_OPA_COVER,0);lv_obj_clear_flag(o,LV_OBJ_FLAG_SCROLLABLE);return o;};
     topbar=panel(12,30,296,1,0x262a28); card=panel(0,0,1,1,0xf2efdf);
@@ -328,7 +333,7 @@ static void ui_init() {
     timelineTitle=label(9,5,208,&uiFont12,0xffffff);
     timelineTab=label(150,7,160,&lv_font_montserrat_10,0xded7ff);lv_obj_set_style_text_align(timelineTab,LV_TEXT_ALIGN_RIGHT,0);
     avatarLetter=label(7,34,20,&lv_font_montserrat_10,0x563acc);lv_obj_set_style_text_align(avatarLetter,LV_TEXT_ALIGN_CENTER,0);
-    accountLabel=label(33,33,275,&uiFont12,0x252437);lv_label_set_long_mode(accountLabel,LV_LABEL_LONG_DOT);
+    accountLabel=label(33,33,275,&uiFont12,0x252437);lv_obj_set_height(accountLabel,lv_font_get_line_height(&uiFont12));lv_label_set_long_mode(accountLabel,LV_LABEL_LONG_DOT);
     postActions=label(10,129,215,&lv_font_montserrat_10,0x686779);lv_label_set_long_mode(postActions,LV_LABEL_LONG_DOT);
     threadHint=label(230,129,80,&lv_font_montserrat_10,0x686779);lv_obj_set_style_text_align(threadHint,LV_TEXT_ALIGN_RIGHT,0);lv_label_set_text(threadHint,"I Thread");
     brandMark=label(12,7,18,&uiFont16,0x7054aa);lv_label_set_text(brandMark,"m");
@@ -378,6 +383,17 @@ static void beginLogin(){if(busy)return;mode=Browse;notice="Preparing QR sign-in
 static void cancelAuth(){nextPoll=0;send({{"op","cancel"}});}
 static void beginToken(){if(mode==QR)cancelAuth();mode=TokenHelp;input.clear();notice.clear();draw();}
 static void setServer(const std::string &host){send({{"op","server"},{"server",host}});notice="Saving server...";mode=Browse;draw();}
+// Account-scoped views must never survive a sign-out or an account switch.
+static void clearAccountViews(){
+    posts.clear();savedPosts.clear();nestedPosts.clear();profileSourcePosts.clear();listItems=json::array();
+    indexPost=savedIndex=nestedIndex=profileSourceIndex=listIndex=detailScroll=0;
+    searchView=nestedView=threadReturnNotifications=profilePostsView=profileSourceSearch=profileReturnPost=false;
+    following=followRequested=timelineOffline=endOfFeed=pendingAppend=false;
+    offlineRefreshed.clear();cacheCount=0;cacheRefreshed.clear();
+    selectedAccount.clear();profileDetail.clear();profileSourceTitle.clear();nestedTitle.clear();viewTitle="Search";
+    input.clear();replyTarget.clear();replyVisibility.clear();editTarget.clear();editText.clear();editWarning.clear();
+    mediaIndex=mediaCount=mediaWidth=mediaHeight=mediaPanX=mediaPanY=0;mediaZoom=256;std::memset(mediaPixels,0,sizeof(mediaPixels));
+}
 static void receive(const json &value){
     if(!value.is_object())return;
     if(value.value("id",0u)==0){
@@ -397,7 +413,7 @@ static void receive(const json &value){
         else if(op=="edit")mode=EditConfirm;
         else if(op=="delete")mode=DeleteConfirm;
         if(op=="thread")threadReturnNotifications=false;
-        if(notice.find("Connection failed.")==0){offlineReturn=mode;mode=Offline;}
+        if(notice.find("Connection failed.")==0){offlineReturn=mode;offlineCanRetry=op=="feed";offlineRetryAppend=offlineCanRetry&&pendingAppend;mode=Offline;}
         draw();return;
     }
     if(op=="prefs"){
@@ -405,18 +421,19 @@ static void receive(const json &value){
         darkTheme=p.value("dark",false);largeText=p.value("large",false);reduceAnimations=p.value("reduce_animations",false);focusMode=p.value("focus",false);cacheEnabled=p.value("cache_enabled",true);themeColor=std::clamp(p.value("color",5),0,5);
         if(value.value("authenticated",false)){token="signed-in";home=true;requestFeed();return;}
     }else if(op=="server"){
-        timelineOffline=false;profilePostsView=false;profileSourcePosts.clear();profileDetail.clear();selectedAccount.clear();server=value.at("server");token.clear();input.clear();posts.clear();savedPosts.clear();searchView=false;indexPost=0;endOfFeed=false;home=false;notice.clear();
+        if(value.value("unchanged",false)){input.clear();notice="Server unchanged.";}
+        else{clearAccountViews();server=value.at("server");token.clear();home=false;notice.clear();}
     }else if(op=="login"||op=="poll"){
         if(value.value("fallback",false)){mode=AuthFallback;notice=value.value("message",std::string("Use an access token."));nextPoll=0;}
-        else if(value.value("authenticated",false)){token="signed-in";home=true;posts.clear();indexPost=0;endOfFeed=false;mode=Browse;nextPoll=0;notice.clear();requestFeed();return;}
+        else if(value.value("authenticated",false)){clearAccountViews();token="signed-in";home=true;mode=Browse;nextPoll=0;notice.clear();requestFeed();return;}
         else if(value.contains("qr")){
             if(showQR(value.at("qr"))){mode=QR;nextPoll=nowSeconds()+3;notice.clear();}
             else{cancelAuth();mode=AuthFallback;notice="Could not draw QR. Use a token.";}
         }else if(value.value("pending",false))nextPoll=nowSeconds()+std::clamp(value.value("interval",3),3,30);
     }else if(op=="token"){
-        token="signed-in";input.clear();home=true;mode=Browse;posts.clear();indexPost=0;endOfFeed=false;notice.clear();requestFeed();return;
+        clearAccountViews();token="signed-in";home=true;mode=Browse;notice.clear();requestFeed();return;
     }else if(op=="logout"){
-        timelineOffline=false;profilePostsView=false;profileSourcePosts.clear();profileDetail.clear();selectedAccount.clear();token.clear();input.clear();posts.clear();savedPosts.clear();searchView=false;indexPost=0;home=false;endOfFeed=false;notice.clear();mode=Browse;
+        clearAccountViews();token.clear();home=false;notice.clear();mode=Browse;
     }else if(op=="cache_info"){
         cacheEnabled=value.value("enabled",true);cacheCount=value.value("count",0);cacheRefreshed=value.value("refreshed",std::string());notice.clear();mode=OfflineSettings;
     }else if(op=="clear_cache"){
@@ -432,13 +449,16 @@ static void receive(const json &value){
         if(op=="search"||op=="thread"||op=="favourites"){if(op=="thread"&&searchView){nestedPosts=posts;nestedIndex=indexPost;nestedTitle=viewTitle;nestedView=true;}if(!searchView){savedPosts=posts;savedIndex=indexPost;}searchView=true;viewTitle=op=="thread"?"Thread":op=="favourites"?"Favorites":"Search";mode=Browse;input.clear();pendingAppend=false;}
         std::string selected=posts.empty()?"":posts[indexPost].id;
         int oldScroll=posts.empty()?0:posts[indexPost].scroll;
-        auto data=value.at("posts");auto count=posts.size();auto oldPosts=posts;
+        auto data=value.at("posts");auto count=posts.size();
+        // Refresh only needs warning/reveal state, not copies of post bodies.
+        std::unordered_map<std::string,std::pair<std::string,bool>> oldWarnings;
+        if(!pendingAppend)for(const auto &post:posts)if(post.revealed)oldWarnings.emplace(post.id,std::make_pair(post.warning,true));
         if(!pendingAppend){posts.clear();indexPost=0;endOfFeed=false;}
         for(auto &p:data){
             std::string id=p.at("id");
             if(std::none_of(posts.begin(),posts.end(),[&](const Post &post){return post.id==id;})){
                 Post item{};item.title=p.at("title");item.body=p.at("body");item.id=id;item.replies=p.value("replies",0);item.boosts=p.value("boosts",0);item.favourites=p.value("favourites",0);item.target=p.value("target",id);item.acct=p.value("acct",std::string());item.visibility=p.value("visibility",std::string("public"));item.warning=p.value("warning",std::string());item.boosted=p.value("boosted",false);item.favourited=p.value("favourited",false);item.images=std::clamp(p.value("images",0),0,16);item.accountID=p.value("account_id",std::string());item.bookmarked=p.value("bookmarked",false);
-                auto old=std::find_if(oldPosts.begin(),oldPosts.end(),[&](const Post &a){return a.id==id;});if(old!=oldPosts.end() && old->warning==item.warning)item.revealed=old->revealed;posts.push_back(std::move(item));}
+                auto old=oldWarnings.find(id);if(old!=oldWarnings.end() && old->second.first==item.warning)item.revealed=old->second.second;posts.push_back(std::move(item));}
         }
         if(pendingAppend){endOfFeed=posts.size()==count;if(posts.size()>count)indexPost=count;}
         else for(size_t i=0;i<posts.size();i++)if(posts[i].id==selected){indexPost=i;posts[i].scroll=oldScroll;break;}
@@ -521,9 +541,9 @@ static void key(int k,const std::string &text="",bool repeat=false){
             else if(mode==Token && !input.empty()){send({{"op","token"},{"token",input}});input.clear();notice="Checking token...";}
             else if((mode==Search||mode==AccountSearch) && !input.empty()){send({{"op",mode==Search?"search":"account_search"},{"query",input}});notice="Searching...";}
             else if(mode==EditText && !input.empty()){editText=input;input=editWarning;mode=EditWarning;}
-            else if(mode==EditWarning){editWarning=input;mode=EditConfirm;}
-            else if(mode==Compose && !input.empty())mode=Confirm;
-        }else if(!text.empty() && input.size()+text.size()<=(mode==Token?4096:mode==Server?253:(mode==Search||mode==AccountSearch)?200:500))input+=text;
+            else if(mode==EditWarning){editWarning=input;detailScroll=0;mode=EditConfirm;}
+            else if(mode==Compose && !input.empty()){detailScroll=0;mode=Confirm;}
+        }else if(!text.empty()){auto characters=[](const std::string &s){return std::count_if(s.begin(),s.end(),[](unsigned char c){return (c&0xc0)!=0x80;});};const size_t limit=mode==Token?4096:mode==Server?253:(mode==Search||mode==AccountSearch)?200:500;const size_t length=(mode==Token||mode==Server)?input.size()+text.size():characters(input)+characters(text);if(length<=limit)input+=text;}
         draw();return;
     }
     if(mode==ImageView){
@@ -542,7 +562,7 @@ static void key(int k,const std::string &text="",bool repeat=false){
             lv_image_set_scale(mediaCanvas,mediaZoom);lv_obj_set_pos(mediaCanvas,(320-mediaWidth)/2+mediaPanX,(142-mediaHeight)/2+mediaPanY);notice.clear();
         }draw();return;
     }
-    if(mode==QR){if(k=='a')beginToken();else if(k==K_ESCAPE){cancelAuth();mode=Browse;notice="Sign-in cancelled.";draw();}return;}
+    if(mode==QR){if(busy){draw();return;}if(k=='a')beginToken();else if(k==K_ESCAPE){cancelAuth();mode=Browse;notice="Sign-in cancelled.";draw();}return;}
     if(mode==AuthFallback){if(k=='1'||k=='l')beginLogin();else if(k=='2'||k=='a')beginToken();else if(k==K_ESCAPE){mode=Browse;notice.clear();draw();}return;}
     if(mode==TokenHelp){if(k==K_ENTER && !busy){mode=Token;input.clear();notice.clear();draw();}else if(k==K_ESCAPE){mode=Browse;draw();}return;}
     if(mode==AccountList||mode==Notifications){
@@ -561,13 +581,13 @@ static void key(int k,const std::string &text="",bool repeat=false){
         if(k==K_ESCAPE){mode=Browse;notice.clear();}
         else if(!busy&&!posts.empty()){
             if(k=='1'||k=='2'||k=='3'){mode=Browse;key(k=='1'?'p':k=='2'?'v':'b');return;}
-            if(k=='4'){auto &post=posts[indexPost];if(timelineOffline)notice="Offline: reconnect to act.";else if(token.empty())notice="Sign in to bookmark.";else{send({{"op","bookmark"},{"target",post.target},{"undo",post.bookmarked}});mode=Browse;notice="Updating bookmark...";}}
+            if(k=='4'){auto &post=posts[indexPost];if(timelineOffline&&!searchView)notice="Offline: reconnect to act.";else if(token.empty())notice="Sign in to bookmark.";else{send({{"op","bookmark"},{"target",post.target},{"undo",post.bookmarked}});mode=Browse;notice="Updating bookmark...";}}
             if(k=='5'){if(profilePostsView){notice="Return to profile first.";draw();return;}auto id=posts[indexPost].accountID;if(id.empty())notice="Profile unavailable.";else{profileReturnPost=true;send({{"op","profile"},{"target",id}});mode=Browse;notice="Loading profile...";}}
         }draw();return;
     }
     if(mode==PostMenu){if(k==K_ESCAPE)mode=Browse;else if(k=='1'&&!busy){editTarget=posts[indexPost].target;send({{"op","edit_source"},{"target",editTarget}});}else if(k=='2'){editTarget=posts[indexPost].target;mode=DeleteConfirm;}draw();return;}
-    if(mode==EditConfirm||mode==DeleteConfirm){if(k=='y'&&!busy){if(mode==EditConfirm)send({{"op","edit"},{"target",editTarget},{"text",editText},{"warning",editWarning}});else send({{"op","delete"},{"target",editTarget}});}else if(k=='n'||k==K_ESCAPE){mode=Browse;input.clear();}draw();return;}
-    if(mode==Offline){if(k==K_ESCAPE){mode=offlineReturn;notice.clear();}else if(k=='r'){mode=offlineReturn;notice.clear();if(mode==Browse)requestFeed();}draw();return;}
+    if(mode==EditConfirm||mode==DeleteConfirm){if(mode==EditConfirm&&(k=='f'||k==K_UP))detailScroll-=16;else if(mode==EditConfirm&&(k=='x'||k==K_DOWN))detailScroll+=16;else if(k=='y'&&!busy){if(mode==EditConfirm)send({{"op","edit"},{"target",editTarget},{"text",editText},{"warning",editWarning}});else send({{"op","delete"},{"target",editTarget}});}else if(k=='n'||k==K_ESCAPE){mode=Browse;input.clear();}draw();return;}
+    if(mode==Offline){if(k==K_ESCAPE){mode=offlineReturn;notice.clear();}else if(k=='r'&&offlineCanRetry){mode=offlineReturn;notice.clear();requestFeed(offlineRetryAppend);}draw();return;}
     if(mode==OfflineClearConfirm){if(k=='n'||k==K_ESCAPE){mode=OfflineSettings;notice.clear();}else if(k=='y'&&!busy){send({{"op","clear_cache"}});notice="Clearing...";}draw();return;}
     if(mode==OfflineSettings){if(k==K_ESCAPE){mode=Settings;notice.clear();}else if(k=='1'&&!busy){send({{"op","save_prefs"},{"cache_enabled",!cacheEnabled}});notice="Saving...";}else if(k=='2'){mode=OfflineClearConfirm;notice.clear();}draw();return;}
     if(mode==Settings){
@@ -592,11 +612,11 @@ static void key(int k,const std::string &text="",bool repeat=false){
         draw();return;
     }
     if(mode==Confirm){
-        if(k=='y' && !busy){json command={{"op","publish"},{"text",input}};if(!replyTarget.empty()){command["reply_to"]=replyTarget;command["visibility"]=replyVisibility;}send(command);mode=Browse;notice="Publishing...";}
+        if(k=='f'||k==K_UP)detailScroll-=16;else if(k=='x'||k==K_DOWN)detailScroll+=16;else if(k=='y' && !busy){json command={{"op","publish"},{"text",input}};if(!replyTarget.empty()){command["reply_to"]=replyTarget;command["visibility"]=replyVisibility;}send(command);mode=Browse;notice="Publishing...";}
         else if(k=='n'||k==K_ESCAPE){mode=Browse;input.clear();replyTarget.clear();replyVisibility.clear();notice="Post cancelled.";}
         draw();return;
     }
-    if(timelineOffline && (k=='n'||k=='p'||k=='v'||k=='b'||k=='e')){notice="Offline: reconnect to act.";draw();return;}
+    if(timelineOffline && !searchView && (k=='n'||k=='p'||k=='v'||k=='b'||k=='e')){notice="Offline: reconnect to act.";draw();return;}
     if(k=='o')mode=Settings;
     else if(k=='h')mode=Help;
     else if(k==K_ESCAPE){if(threadReturnNotifications){threadReturnNotifications=false;if(nestedView){posts=std::move(nestedPosts);indexPost=std::min(nestedIndex,std::max(0,(int)posts.size()-1));viewTitle=nestedTitle;nestedView=false;}else if(searchView){posts=std::move(savedPosts);indexPost=std::min(savedIndex,std::max(0,(int)posts.size()-1));searchView=false;}mode=Notifications;notice.clear();}else if(nestedView){posts=std::move(nestedPosts);indexPost=std::min(nestedIndex,std::max(0,(int)posts.size()-1));viewTitle=nestedTitle;nestedView=false;notice.clear();}else if(profilePostsView){posts=std::move(profileSourcePosts);indexPost=std::min(profileSourceIndex,std::max(0,(int)posts.size()-1));searchView=profileSourceSearch;viewTitle=profileSourceTitle;profilePostsView=false;mode=Profile;notice.clear();}else if(searchView){posts=std::move(savedPosts);indexPost=std::min(savedIndex,std::max(0,(int)posts.size()-1));searchView=false;notice.clear();}else {notice="Hold Esc to exit.";}}
@@ -650,9 +670,9 @@ static void stopHelper(){
 int main(int argc,char **argv){
     if(argc==2 && std::string(argv[1])=="--version"){
 #ifdef POCKET_TEST_BUILD
-        puts("m pocket TEST 0.3.0~beta1 (Cardputer Zero arm64)");
+        puts("m pocket TEST 0.4.5~beta2+test3 (Cardputer Zero arm64)");
 #else
-        puts("M-Pocket 0.3.0~beta1 (Cardputer Zero arm64)");
+        puts("M-Pocket 0.4.5~beta2 (Cardputer Zero arm64)");
 #endif
         return 0;
     }
