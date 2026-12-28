@@ -2,9 +2,9 @@
 
 An open-source Mastodon client for the **M5Stack Cardputer Zero**. Read your timeline, post, reply, boost, and browse the fediverse from its 320 × 170 screen.
 
-**Current beta: [v0.4.0-beta1](https://github.com/DavisW9/M-Pocket/releases/tag/v0.4.0-beta1)** · [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) · [Report a bug](https://github.com/DavisW9/M-Pocket/issues)
+**Current beta: [v0.4.5-beta1](https://github.com/DavisW9/M-Pocket/releases/tag/v0.4.5-beta1)** · [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) · [Report a bug](https://github.com/DavisW9/M-Pocket/issues)
 
-## Upcoming v0.4.5-beta1
+## What's new in v0.4.5-beta1
 
 - Profiles show follower, following and post counts where available; press **P** to browse recent posts.
 - Large text also applies to profiles, account results and notifications.
@@ -23,10 +23,10 @@ M-Pocket also supports saved login, post and account search, notifications, favo
 
 This package is for **Cardputer Zero running Linux ARM64**. It is not firmware for the original ESP32 Cardputer or Cardputer ADV.
 
-Download the [v0.4.0-beta1 ARM64 package](https://github.com/DavisW9/M-Pocket/releases/download/v0.4.0-beta1/m-pocket_0.4.0.beta1_arm64.deb), or run this on your Cardputer:
+Download the [v0.4.5-beta1 ARM64 package](https://github.com/DavisW9/M-Pocket/releases/download/v0.4.5-beta1/m-pocket_0.4.5.beta1_arm64.deb), or run this on your Cardputer:
 
 ```sh
-wget -qO /tmp/m-pocket.deb https://github.com/DavisW9/M-Pocket/releases/download/v0.4.0-beta1/m-pocket_0.4.0.beta1_arm64.deb && sudo apt install -y /tmp/m-pocket.deb
+wget -qO /tmp/m-pocket.deb https://github.com/DavisW9/M-Pocket/releases/download/v0.4.5-beta1/m-pocket_0.4.5.beta1_arm64.deb && sudo apt install -y /tmp/m-pocket.deb
 ```
 
 Open **M-Pocket** from the launcher. If it doesn't appear immediately, reopen the launcher. The [Cardputer App Store listing](https://cardputer.cc/#/apps/MPKT) may offer a different version.
@@ -75,7 +75,7 @@ cmake -S . -B build-arm64 \
   -DPOCKET_TEST_BUILD=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build-arm64 -j 4
 DESTDIR="$PWD/stage" cmake --install build-arm64
-python3 packaging/build_deb.py stage 'm-pocket_0.4.0~beta1_arm64.deb'
+python3 packaging/build_deb.py stage 'm-pocket_0.4.5~beta1_arm64.deb'
 ```
 
 For host tests (including image tests, which require Pillow):
